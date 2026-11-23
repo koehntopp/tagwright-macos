@@ -113,27 +113,44 @@ enum Assign {
 	/// ADR 0102: for a title the release lists more than once, the file's subtitle picks the heading; files still
 	/// unassigned may then take a track a file of another disc of the album already has, from 0.6.
 	static func proposeScored(files: [Track], release: [DTrack]) -> [(Int?, Double)] {
-		var scores: [(Double, Int, Int)] = []
 		var titles: [String: Int] = [:]
 		for t in release { titles[normWords(t.title).joined(separator: " "), default: 0] += 1 }
+		var base: [(Double, Int, Int)] = []
 		for (i, f) in files.enumerated() {
 			let sub = f.tags.first("SET SUBTITLE", "DISCSUBTITLE")
 			for (j, t) in release.enumerated() {
 				var s = similarity(f.title, t.title) * 0.6
 				if t.seconds > 0, abs(Int(f.info.duration.rounded()) - t.seconds) <= 8 { s += 0.25 * (1 - Double(abs(Int(f.info.duration.rounded()) - t.seconds)) / 8) }
-				if Int(f.disc) == t.disc && Int(f.number) == t.number { s += 0.15 }
+				// one title per mix: the subtitle decides; the disc/track number would point at the first mix (ADR 0109)
 				if titles[normWords(t.title).joined(separator: " "), default: 0] > 1 { s += subtitleOverlap(sub, t.subtitle) * 0.3 }
-				scores.append((s, i, j))
+				else if Int(f.disc) == t.disc && Int(f.number) == t.number { s += 0.15 }
+				base.append((s, i, j))
 			}
 		}
-		var out = [(Int?, Double)](repeating: (nil, 0), count: files.count), usedT = Set<Int>(), taken: [Int: Set<Int>] = [:]
-		let sorted = scores.sorted { $0.0 > $1.0 }
-		for (reuse, least) in [(false, 0.35), (true, 0.6)] {
-			for (s, i, j) in sorted where s >= least && out[i].0 == nil {
-				let c = copy(files[i])
-				if reuse ? taken[c, default: []].contains(j) : usedT.contains(j) { continue }
-				out[i] = (j, (s * 100).rounded() / 100); usedT.insert(j); taken[c, default: []].insert(j)
+		func match(_ scores: [(Double, Int, Int)]) -> [(Int?, Double)] {
+			var out = [(Int?, Double)](repeating: (nil, 0), count: files.count), usedT = Set<Int>(), taken: [Int: Set<Int>] = [:]
+			let sorted = scores.sorted { $0.0 > $1.0 }
+			for (reuse, least) in [(false, 0.35), (true, 0.6)] {
+				for (s, i, j) in sorted where s >= least && out[i].0 == nil {
+					let c = copy(files[i])
+					if reuse ? taken[c, default: []].contains(j) : usedT.contains(j) { continue }
+					out[i] = (j, (s * 100).rounded() / 100); usedT.insert(j); taken[c, default: []].insert(j)
+				}
 			}
+			return out
+		}
+		var out = match(base)
+		// ADR 0109: each album disc's "home" is the release section (disc + subtitle) most of its files landed in;
+		// a second run adds 0.2 for tracks of the home section, so a stray file follows its disc
+		func section(_ t: DTrack) -> String { "\(t.disc)\u{0}\(t.subtitle)" }
+		if Set(release.map(section)).count > 1 {
+			var home: [Int: String] = [:]
+			for d in Set(files.map(copy)) {
+				var got: [String: Int] = [:]
+				for (i, o) in out.enumerated() where copy(files[i]) == d { if let j = o.0 { got[section(release[j]), default: 0] += 1 } }
+				if let top = got.max(by: { $0.value < $1.value }), top.value * 2 > got.values.reduce(0, +) { home[d] = top.key }
+			}
+			if !home.isEmpty { out = match(base.map { s, i, j in (s + (home[copy(files[i])] == section(release[j]) ? 0.2 : 0), i, j) }) }
 		}
 		return out
 	}

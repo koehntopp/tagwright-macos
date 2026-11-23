@@ -56,4 +56,21 @@ final class AssignCopiesTests: XCTestCase {
 		let plain = (0..<3).map { DTrack(id: $0, disc: 1, number: $0 + 1, title: "T\($0)", artist: "", seconds: 0, subtitle: "") }
 		XCTAssertNil(AssignTable.groupLabel(plain, plain))
 	}
+
+	/// ADR 0109: two mixes on one release disc; the album has a disc per mix in the opposite order. Each disc follows
+	/// its own mix (subtitle), and is listed and numbered on its own.
+	func testMixesOnOneReleaseDiscFollowTheAlbumDiscs() {
+		let rel = ["Raven", "Usher", "Raven", "Usher"].enumerated().map { i, t in
+			DTrack(id: i, disc: 1, number: i + 1, title: t, artist: "", seconds: 0, subtitle: i < 2 ? "5.1 Mix" : "Original Stereo Mix")
+		}
+		var tracks: [Track] = []
+		for (d, mix) in [(1, "Original Stereo Mix Of Album"), (2, "DTS 5.1 Surround Mix")] {
+			for (n, t) in ["Raven", "Usher"].enumerated() {
+				tracks.append(Track(url: URL(fileURLWithPath: "/t/Disc \(d)/\(n).flac"), tags: ["TITLE": [t], "DISCNUMBER": ["\(d)"], "TRACKNUMBER": ["\(n + 1)"], "SET SUBTITLE": [mix]], info: StreamInfo()))
+			}
+		}
+		let a = Assignment(album: Album(url: URL(fileURLWithPath: "/t"), tracks: tracks, cover: nil), tracks: rel)
+		XCTAssertEqual(a.files.map { [$0.copy, $0.rel ?? -1] }, [[1, 2], [1, 3], [2, 0], [2, 1]])
+		XCTAssertEqual(a.files.map { [$0.ad, $0.at] }, [[1, 1], [1, 2], [2, 1], [2, 2]])
+	}
 }

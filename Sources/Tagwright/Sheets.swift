@@ -753,10 +753,10 @@ struct Assignment {
 		files = album.tracks.enumerated().map { i, t in AFile(i: i, key: t.id, rel: p[i].0, conf: p[i].1, copy: Assign.copy(t)) }
 		// the dividers name the release's disc, so the files are listed in that order too (ADR 0089); a release track
 		// used on several discs of the album lists each disc of the album in turn (ADR 0102)
-		let reused = Set(files.compactMap(\.rel)).count != files.filter { $0.rel != nil }.count
+		let split = Self.perAlbumDisc(files, tracks)
 		func key(_ f: AFile) -> (Int, Int, Int, Int, Int, Int) {
 			guard let r = f.rel else { return (1, 0, 0, 0, 0, f.i) }
-			return (0, tracks[r].disc, reused ? f.copy : 0, tracks[r].number, r, f.i)
+			return (0, split ? f.copy : 0, tracks[r].disc, tracks[r].number, r, f.i)
 		}
 		files.sort { key($0) < key($1) }
 		number()
@@ -766,11 +766,18 @@ struct Assignment {
 	/// of the album, every disc of the album on its own (ADR 0102).
 	mutating func number() {
 		let sel = files.indices.filter { files[$0].rel != nil }.sorted { files[$0].rel! < files[$1].rel! }
-		let reused = Set(sel.map { files[$0].rel! }).count != sel.count
-		func group(_ k: Int) -> [Int] { [reused ? files[k].copy : 0, tracks[files[k].rel!].disc] }
+		let split = Self.perAlbumDisc(files, tracks)
+		func group(_ k: Int) -> [Int] { [split ? files[k].copy : 0, tracks[files[k].rel!].disc] }
 		let discs = Array(Set(sel.map(group))).sorted { $0.lexicographicallyPrecedes($1) }
 		var seen: [[Int]: Int] = [:]
 		for k in sel { let g = group(k); seen[g, default: 0] += 1; files[k].ad = (discs.firstIndex(of: g) ?? 0) + 1; files[k].at = seen[g]! }
+	}
+	/// app.per_album_disc: every album disc listed and numbered on its own when a release track goes to several of
+	/// them (ADR 0102), or the album's discs outnumber the release discs of their tracks (ADR 0109).
+	static func perAlbumDisc(_ files: [AFile], _ tracks: [DTrack]) -> Bool {
+		let sel = files.filter { $0.rel != nil }
+		if Set(sel.map { $0.rel! }).count != sel.count { return true }
+		return Set(sel.map(\.copy)).count > Set(sel.map { tracks[$0.rel!].disc }).count
 	}
 	var used: [Int: Int] { var u: [Int: Int] = [:]; for f in files { if let r = f.rel { u[r, default: 0] += 1 } }; return u }
 	/// The files whose release track another file of the same disc of the album has too (ADR 0102).

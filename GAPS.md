@@ -1,4 +1,4 @@
-# Gaps against the web app (ADRs and CHANGELOG up to 0108, web 0.7.0+)
+# Gaps against the web app (ADRs and CHANGELOG up to 0109, web 0.7.0+)
 
 Done in this port: status model and steps (0054), bliss names (0010), layout and move (0011/0037), top bar, Staging/Library switch, cards and list (0031/0038/0085-0087), inspector with unified notes (0083), four artwork fields with drop/paste (0090/0092), Discogs release search and assignment with proposal, Import song titles, rate limiting, track counts, MusicBrainz match (0013/0053/0078-0080), MusicBrainz search and assignment with Discogs-ID/barcode/catalogue matches and year/Discogs-link/track-count checks (0023/0083), Tags & cover step ported from fixtags.py (0036), tag editor with five tabs, overrides, drag renumbering and read-only tag tabs (0014/0057), lyrics editor (0015/0021), leftover-folder dialog (0072), playback marker and stop (0015/0068), double-click runs one step (0051), stored album summaries for Staging and Library (0067, `Summaries.swift`: binary plist in Application Support, one entry per folder keyed by path/mtime/size of every FLAC and the folder image, 640 px cover thumbnail, fingerprint values replaced by a marker; artwork is read when an album is selected or moved; `Summaries.version` replaces SUMMARY_VERSION).
 
@@ -9,6 +9,7 @@ Tested by hand 2026-11-22 (driven through Accessibility on scratch copies: Chica
 Fixed from that run: lrclib time badges truncated; a new divider field did not take focus; the top-bar search kept focus under an open dialog; Return in a dialog field triggered the primary button instead of the field (removed, as in the web dialogs); Markdown italics in two hint texts; oversized icons in the cover menu.
 
 Done 2026-11-23 (web 0.5.0):
+- Proposal (0109): no disc/track bonus for titles the release lists twice; a second run with +0.2 for each album disc's home section; `Assignment.perAlbumDisc` lists and numbers album discs on their own when a track is reused or album discs outnumber release discs. Medley parts are still not release tracks in the port (see below), so the part matching of 0109 is not ported.
 - Release-track picker in sections "Disc N · subtitle" (`AssignTable.trackGroups`, 0108).
 - All discs: Front Cover when every disc shares one front and there is no box cover, else Box Cover with Disc 1's front as a greyed stand-in (`ArtworkField.boxField`, 0107).
 - Import-dialog dividers as "Release:" / "Current subtitle:" with a "differs" chip, the written one emphasized; AlbumFacts shows the current Discogs or MusicBrainz ID (0106).
