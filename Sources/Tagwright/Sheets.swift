@@ -673,8 +673,9 @@ struct SubtitleDivider: View {
 						}
 						GridRow {
 							Text("Current subtitle:").font(.system(size: 12)).foregroundStyle(Color.slate(500))
-							Text(was.isEmpty ? "none" : was).font(.system(size: 14, weight: keep == true && !was.isEmpty ? .medium : .regular)).italic(was.isEmpty).lineLimit(1)
-								.foregroundStyle(was.isEmpty ? Color.slate(500) : keep == true ? .sky(950) : .slate(700)).help(was)
+							Text(was.isEmpty ? "none" : was).font(.system(size: 14, weight: keep == true && !was.isEmpty ? .medium : .regular)).italic(was.isEmpty)
+								.strikethrough(keep != true && !was.isEmpty).lineLimit(1)
+								.foregroundStyle(was.isEmpty ? Color.slate(500) : keep == true ? .sky(950) : .slate(400)).help(was)
 						}
 					}.frame(maxWidth: .infinity, alignment: .leading)
 				} else {
