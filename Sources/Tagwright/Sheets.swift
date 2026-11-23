@@ -737,7 +737,12 @@ struct DividerGap: View {
 
 /// One file of the assignment, as the web dialog keeps it: `rel` the release track, `d` / `t` / `nt` the owner's
 /// overrides of disc, track and title, `ad` / `at` the default numbering.
-struct AFile { var i: Int; var key: String; var rel: Int?; var conf: Double; var d: Int?; var t: Int?; var nt: String?; var ad = 0, at = 0; var copy = 1 }
+struct AFile {
+	var i: Int; var key: String; var rel: Int?; var conf: Double; var d: Int?; var t: Int?; var nt: String?; var ad = 0, at = 0; var copy = 1
+	/// The disc and track written: the typed number, else the default (0 = a field emptied while typing)
+	var disc: Int { (d ?? 0) > 0 ? d! : ad }
+	var track: Int { (t ?? 0) > 0 ? t! : at }
+}
 struct Ovr { var text: String?; var keep: Bool?; var split = false; var merge = false }
 struct ARun { var start: Int, key: String, disc: Int, relSub: String, inside: Bool, idx: [Int], text = "", keep = false, was = "", differs = false }
 
@@ -795,7 +800,7 @@ struct Assignment {
 		var lastSub = ""
 		for (i, f) in files.enumerated() {
 			guard let r = f.rel else { continue }
-			let t = tracks[r], relSub = t.subtitle, o = ovr[f.key], disc = f.d ?? (f.ad > 0 ? f.ad : t.disc)
+			let t = tracks[r], relSub = t.subtitle, o = ovr[f.key], disc = (f.d ?? 0) > 0 ? f.d! : (f.ad > 0 ? f.ad : t.disc)
 			let discStart = out.last == nil || disc != out.last!.disc
 			if out.isEmpty || discStart || ((relSub != lastSub || o?.split == true) && o?.merge != true) {
 				out.append(ARun(start: i, key: f.key, disc: disc, relSub: relSub, inside: !discStart, idx: []))
@@ -821,7 +826,7 @@ struct Assignment {
 		return files.compactMap { f in
 			guard let r = f.rel else { return nil }
 			let t = album.tracks[f.i]
-			return (Assign.Item(url: t.url, track: tracks[r], disc: f.d ?? f.ad, number: f.t ?? f.at, title: f.nt ?? tracks[r].title, subtitle: (s[f.key] ?? nil) ?? ""), r)
+			return (Assign.Item(url: t.url, track: tracks[r], disc: f.disc, number: f.track, title: f.nt ?? tracks[r].title, subtitle: (s[f.key] ?? nil) ?? ""), r)
 		}
 	}
 }
@@ -911,7 +916,10 @@ struct AssignTable: View {
 
 	@ViewBuilder func num(_ k: Int, _ kp: WritableKeyPath<AFile, Int?>, _ def: Int, _ on: Bool) -> some View {
 		if on {
-			TextField("", text: Binding(get: { "\(a.files[k][keyPath: kp] ?? def)" }, set: { a.files[k][keyPath: kp] = Int($0) })).webField(height: 28, tint: numbers ? .white : .slate(50))
+			// digits only; an emptied field stays empty while typing (0) and means the default
+			TextField("", text: Binding(get: { a.files[k][keyPath: kp] == 0 ? "" : "\(a.files[k][keyPath: kp] ?? def)" },
+				set: { v in let d = v.filter(\.isASCII).filter(\.isNumber); a.files[k][keyPath: kp] = d.isEmpty ? 0 : Int(d) }))
+				.webField(height: 28, tint: numbers ? .white : .slate(50))
 				.foregroundStyle(numbers ? Color.ink : .slate(400)).disabled(!numbers).frame(width: 56)
 		}
 	}
