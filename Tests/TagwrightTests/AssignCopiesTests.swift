@@ -47,4 +47,13 @@ final class AssignCopiesTests: XCTestCase {
 		asg.files[0].rel = 0; asg.files[1].rel = 1; asg.number()
 		XCTAssertEqual([asg.files[0].ad, asg.files[1].ad], [1, 2])
 	}
+
+	/// ADR 0108: the dropdown's sections, "Disc N · subtitle"; none for one disc without subtitles.
+	func testTrackGroups() {
+		let r = release, g = AssignTable.trackGroups(r)
+		XCTAssertEqual(g.map(\.count), [2, 2])
+		XCTAssertEqual(g.map { AssignTable.groupLabel($0, r) }, ["Disc 1 · 2026 Atmos Mix - 2026 Stereo Mix", "Disc 1 · Original 1981 Stereo Mix - 2015 Remaster"])
+		let plain = (0..<3).map { DTrack(id: $0, disc: 1, number: $0 + 1, title: "T\($0)", artist: "", seconds: 0, subtitle: "") }
+		XCTAssertNil(AssignTable.groupLabel(plain, plain))
+	}
 }

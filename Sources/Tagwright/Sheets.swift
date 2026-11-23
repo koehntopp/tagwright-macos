@@ -821,6 +821,20 @@ struct Assignment {
 
 /// The file -> release track table of both dialogs.
 struct AssignTable: View {
+	/// ADR 0108: the release's tracks in runs of the same disc and subtitle, for the dropdown's sections.
+	static func trackGroups(_ tracks: [DTrack]) -> [[DTrack]] {
+		var out: [[DTrack]] = []
+		for t in tracks {
+			if let last = out.last?.last, last.disc == t.disc, last.subtitle == t.subtitle { out[out.count - 1].append(t) } else { out.append([t]) }
+		}
+		return out
+	}
+	/// "Disc N · subtitle"; nil for a release with one disc and no subtitles (a plain list).
+	static func groupLabel(_ g: [DTrack], _ all: [DTrack]) -> String? {
+		if Set(all.map(\.disc)).count < 2 && all.allSatisfy({ $0.subtitle.isEmpty }) { return nil }
+		return (["Disc \(g[0].disc)"] + (g[0].subtitle.isEmpty ? [] : [g[0].subtitle])).joined(separator: " · ")
+	}
+
 	var album: Album
 	@Binding var a: Assignment
 	var numbers: Bool
@@ -874,7 +888,10 @@ struct AssignTable: View {
 			num(k, \.t, f.at, f.rel != nil).frame(width: 64, alignment: .leading)
 			Picker("", selection: Binding(get: { f.rel ?? -1 }, set: { v in a.files[k].rel = v < 0 ? nil : v; a.files[k].conf = 1; a.files[k].d = nil; a.files[k].t = nil; a.files[k].nt = nil; a.number() })) {
 				Text("Skip (leave as is)").tag(-1)
-				ForEach(a.tracks) { r in Text("\(r.number)  \(r.title)\(r.seconds > 0 ? " (\(Inspector.mmss(Double(r.seconds))))" : "")").tag(r.id) }
+				ForEach(Self.trackGroups(a.tracks), id: \.first!.id) { g in
+					let rows = ForEach(g) { r in Text("\(r.number)  \(r.title)\(r.seconds > 0 ? " (\(Inspector.mmss(Double(r.seconds))))" : "")").tag(r.id) }
+					if let label = Self.groupLabel(g, a.tracks) { Section(label) { rows } } else { rows }
+				}
 			}.labelsHidden().frame(width: 288)
 			.overlay { if a.twice.contains(f.key) { RoundedRectangle(cornerRadius: 6).stroke(Color.rose(500)) } }
 			Group {
