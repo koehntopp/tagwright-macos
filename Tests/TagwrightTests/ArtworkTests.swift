@@ -100,4 +100,20 @@ final class ArtworkTests: XCTestCase {
 		XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent("A/Keep/Scans/page.jpg").path))
 		XCTAssertTrue(fm.fileExists(atPath: root.appendingPathComponent(".hidden/empty").path))
 	}
+
+	/// ADR 0107: Box Cover only with a box cover or differing disc fronts; a shared front shows as Front Cover.
+	func testBoxFieldOnlyForARealBoxSet() {
+		func cover(_ d: Data) -> Cover { Cover(width: 10, height: 10, data: d, embedded: true) }
+		let a1 = jpeg(10, 10), a2 = jpeg(12, 12)
+		var al = Album(url: URL(fileURLWithPath: "/x"), tracks: [], cover: nil)
+		al.discs = [1, 2]
+		al.discArtwork = [1: [3: [cover(a1)]], 2: [3: [cover(a1)]]]
+		XCTAssertFalse(ArtworkField.boxField(al), "same front on every disc: Front Cover")
+		al.discArtwork[2] = [3: [cover(a2)]]
+		XCTAssertTrue(ArtworkField.boxField(al), "different fronts: Box Cover")
+		al.discArtwork[2] = [3: [cover(a1)]]; al.artwork[Artwork.box] = [cover(a2)]
+		XCTAssertTrue(ArtworkField.boxField(al), "a box cover: Box Cover")
+		al.discs = [1]
+		XCTAssertFalse(ArtworkField.boxField(al), "one disc: never")
+	}
 }

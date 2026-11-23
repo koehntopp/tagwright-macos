@@ -21,7 +21,7 @@ struct Inspector: View {
 							}
 							LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 4), spacing: 8) {
 								// on a multi-disc album, All discs edits the box-set cover in the first field (ADR 0099)
-								ForEach(ArtType.allCases) { t in ArtworkField(album: a, type: t, disc: disc, box: t == .front && a.discs.count > 1 && disc == nil) }
+								ForEach(ArtType.allCases) { t in ArtworkField(album: a, type: t, disc: disc, box: t == .front && disc == nil && ArtworkField.boxField(a)) }
 							}
 						}
 						actions(a)
@@ -361,12 +361,22 @@ struct ArtworkField: View {
 	@State private var targeted = false
 	@FocusState private var focused: Bool   // a click focuses the field; ⌘V then pastes into it (ADR 0096)
 
+	/// ADR 0107: under All discs the first field is Box Cover when a box cover exists or the discs' fronts differ;
+	/// when every disc has the same front (or none) it is that Front Cover, written to every file.
+	static func boxField(_ a: Album) -> Bool {
+		guard a.discs.count > 1 else { return false }
+		if !(a.artwork[Artwork.box] ?? []).isEmpty { return true }
+		return Set(a.discs.compactMap { a.discArtwork[$0]?[3]?.first?.data }).count > 1
+	}
+
 	var body: some View {
 		let items = box ? album.artwork[Artwork.box] ?? [] : disc.map { album.discArtwork[$0]?[type.rawValue] ?? [] } ?? album.artwork[type.rawValue] ?? []
 		let multiple = type != .front
 		let i = items.isEmpty ? 0 : min(at, items.count - 1)
 		let current = items.isEmpty ? nil : items[i]
-		let fallback = type == .front && !box && disc == nil && items.isEmpty && album.cover?.embedded == false ? album.cover : nil
+		// an empty Box Cover shows Disc 1's front, greyed, as what folder.jpg uses (ADR 0107); it cannot be deleted
+		let standIn = box && items.isEmpty ? album.discs.first.flatMap { album.discArtwork[$0]?[3]?.first } : nil
+		let fallback = standIn ?? (type == .front && !box && disc == nil && items.isEmpty && album.cover?.embedded == false ? album.cover : nil)
 		let warn = type == .front && !box ? album.issues.first { $0.action == "cover" }?.text : nil
 		let busy = app.coverBusy == album.id
 		VStack(alignment: .leading, spacing: 4) {
@@ -383,7 +393,14 @@ struct ArtworkField: View {
 			ZStack {
 				Color.white.opacity(0.7)
 				if let c = current ?? fallback, let img = app.thumbnail(c, size: 400) {
-					Color.clear.overlay { Image(nsImage: img).resizable().scaledToFill() }.clipped().opacity(current == nil ? 0.7 : 1)
+					Color.clear.overlay { Image(nsImage: img).resizable().scaledToFill() }.clipped().grayscale(standIn != nil && current == nil ? 1 : 0)
+						.opacity(current == nil ? (standIn != nil ? 0.4 : 0.7) : 1)
+						.overlay(alignment: .bottom) {
+							if standIn != nil && current == nil {
+								Text("No box cover; folder.jpg uses Disc 1's cover").font(.system(size: 10)).multilineTextAlignment(.center).foregroundStyle(Color.slate(600))
+									.padding(.horizontal, 6).padding(.vertical, 4).frame(maxWidth: .infinity).background(Color.white.opacity(0.85))
+							}
+						}
 						.onTapGesture(count: 2) { app.fullCover = c }
 						.help(current.map { "\($0.width)×\($0.height), \(Self.bytes($0.data.count)) — double-click to view full size" } ?? "Double-click to view full size")
 				} else {
@@ -398,8 +415,8 @@ struct ArtworkField: View {
 					small("‹", .slate(600), disabled: items.count < 2, help: "Previous image") { at = (i - 1 + items.count) % items.count }
 					small("›", .slate(600), disabled: items.count < 2, help: "Next image") { at = (i + 1) % items.count }
 				}
-				if current == nil && fallback == nil { small("Upload", .slate(700)) { app.chooseArtwork(album, type: type, disc: disc, box: box) } }
-				if current != nil || fallback != nil {
+				if current == nil && (fallback == nil || standIn != nil) { small("Upload", .slate(700)) { app.chooseArtwork(album, type: type, disc: disc, box: box) } }
+				if current != nil || (fallback != nil && standIn == nil) {
 					small("Delete", .rose(600), hover: .rose(50)) { remove(current) }
 				}
 				if multiple { small("+", .slate(700), help: "Add an image") { app.chooseArtwork(album, type: type, disc: disc, box: box) } }
