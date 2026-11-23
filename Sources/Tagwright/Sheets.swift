@@ -659,14 +659,29 @@ struct SubtitleDivider: View {
 				Button("Set") { onSet(text) }.buttonStyle(WebButton(kind: .primary, size: .xs))
 				Button("Cancel", action: onCancel).buttonStyle(WebButton(kind: .outline, size: .xs))
 			} else {
-				VStack(alignment: .leading, spacing: 0) {
-					HStack(spacing: 8) {
-						Text(subtitle.isEmpty ? "No subtitle" : subtitle).font(.system(size: 14)).italic(subtitle.isEmpty).lineLimit(1)
-							.foregroundStyle(keep == true ? Color.slate(400) : subtitle.isEmpty ? .slate(400) : .sky(950)).help(subtitle)
-						if differs && !disabled { Text("differs from your subtitles").font(.system(size: 11)).foregroundStyle(Color.yellow(800)).padding(.horizontal, 8).background(Color.yellow(100), in: Capsule()) }
-					}
-					if let was { Text("Was: \(was.isEmpty ? "(none)" : was)").font(.system(size: 11)).foregroundStyle(Color.slate(400)).lineLimit(1).help(was) }
-				}.frame(maxWidth: .infinity, alignment: .leading)
+				if let was {
+					// import dialogs (ADR 0106): what the release says, then what the files have now; the one written stands out
+					Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 0) {
+						GridRow {
+							Text("Release:").font(.system(size: 12)).foregroundStyle(Color.slate(500))
+							HStack(spacing: 8) {
+								Text(subtitle.isEmpty ? "none" : subtitle).font(.system(size: 14, weight: keep != true && !subtitle.isEmpty ? .medium : .regular))
+									.italic(subtitle.isEmpty).strikethrough(keep == true).lineLimit(1)
+									.foregroundStyle(keep == true ? Color.slate(400) : subtitle.isEmpty ? .slate(500) : .sky(950)).help(subtitle)
+								if differs && !disabled { Text("differs").font(.system(size: 11)).foregroundStyle(Color.yellow(800)).padding(.horizontal, 8).background(Color.yellow(100), in: Capsule()) }
+							}
+						}
+						GridRow {
+							Text("Current subtitle:").font(.system(size: 12)).foregroundStyle(Color.slate(500))
+							Text(was.isEmpty ? "none" : was).font(.system(size: 14, weight: keep == true && !was.isEmpty ? .medium : .regular)).italic(was.isEmpty).lineLimit(1)
+								.foregroundStyle(was.isEmpty ? Color.slate(500) : keep == true ? .sky(950) : .slate(700)).help(was)
+						}
+					}.frame(maxWidth: .infinity, alignment: .leading)
+				} else {
+					Text(subtitle.isEmpty ? "No subtitle" : subtitle).font(.system(size: 14)).italic(subtitle.isEmpty).lineLimit(1)
+						.foregroundStyle(subtitle.isEmpty ? Color.slate(400) : .sky(950)).help(subtitle)
+						.frame(maxWidth: .infinity, alignment: .leading)
+				}
 				if let onKeep, !disabled {
 					HStack(spacing: 0) {
 						Button("Release") { onKeep(false) }.buttonStyle(SegmentButton(on: keep != true))
@@ -951,9 +966,12 @@ struct BusyOverlay: View {
 /// Artist / Album / Year / Catalog # with copy buttons, for searching by hand.
 struct AlbumFacts: View {
 	var album: Album
+	/// "Discogs ID" or "MusicBrainz ID": the release the album has now, with a copy icon (ADR 0106).
+	var id = "Discogs ID"
 	var body: some View {
+		let t = album.tracks.first?.tags ?? [:]
 		HStack(spacing: 12) {
-			ForEach([("Artist", album.artist), ("Album", album.tracks.first?.tags.first("ALBUM") ?? ""), ("Year", album.dateYear), ("Catalog #", album.catalog)].filter { !$0.1.isEmpty }, id: \.0) { k, v in
+			ForEach([("Artist", album.artist), ("Album", t.first("ALBUM")), ("Year", album.dateYear), ("Catalog #", album.catalog), (id, id == "Discogs ID" ? album.discogsID : album.mbid)].filter { !$0.1.isEmpty }, id: \.0) { k, v in
 				HStack(spacing: 0) { Text("\(k): \(v)"); CopyButton(text: v) }
 			}
 		}.font(.system(size: 12)).foregroundStyle(Color.slate(500)).padding(.top, 4)
@@ -1116,7 +1134,7 @@ struct MusicBrainzSheet: View {
 					Button { search() } label: { HStack(spacing: 6) { if busy { Spinner(size: 14) }; Text("Search MusicBrainz") } }.buttonStyle(WebButton(kind: .primary))
 						.help(busy ? "Stops the running request and starts a new search" : "")
 				}
-				AlbumFacts(album: album)
+				AlbumFacts(album: album, id: "MusicBrainz ID")
 				ZStack {
 					ScrollView {
 						Group {
