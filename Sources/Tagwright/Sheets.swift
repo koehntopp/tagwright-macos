@@ -784,6 +784,13 @@ struct Assignment {
 		if Set(sel.map { $0.rel! }).count != sel.count { return true }
 		return Set(sel.map(\.copy)).count > Set(sel.map { tracks[$0.rel!].disc }).count
 	}
+	/// ADR 0111: the rows in the order of their Disc and Track numbers as they stand; skipped files last, stable.
+	mutating func sortByNumbers() {
+		files = files.enumerated().sorted { x, y in
+			func key(_ f: AFile, _ i: Int) -> (Int, Int, Int, Int) { f.rel == nil ? (1, 0, 0, i) : (0, f.disc, f.track, i) }
+			return key(x.element, x.offset) < key(y.element, y.offset)
+		}.map(\.element)
+	}
 	var used: [Int: Int] { var u: [Int: Int] = [:]; for f in files { if let r = f.rel { u[r, default: 0] += 1 } }; return u }
 	/// The files whose release track another file of the same disc of the album has too (ADR 0102).
 	var twice: Set<String> {
@@ -1082,6 +1089,7 @@ struct DiscogsSheet: View {
 			HStack(spacing: 12) {
 				(Text("\(artists) - \(r["title"] as? String ?? "")").fontWeight(.medium) + Text("  \((r["year"] as? Int).map(String.init) ?? "") · \(a.tracks.count) tracks on release · \(album.tracks.count) files").foregroundStyle(Color.slate(500)))
 					.frame(maxWidth: .infinity, alignment: .leading)
+				Button("Sort by disc and track") { a.sortByNumbers() }.buttonStyle(WebButton(kind: .outline, size: .xs)).help("Put the rows in the order of their Disc and Track numbers")
 				Toggle("Import song titles", isOn: $titles).toggleStyle(.checkbox)
 			}.font(.system(size: 14)).padding(.bottom, 12)
 			AssignTable(album: album, a: $a, numbers: titles)
@@ -1202,6 +1210,7 @@ struct MusicBrainzSheet: View {
 			HStack(spacing: 12) {
 				(Text("\(d.artist) - \(d.title)").fontWeight(.medium) + Text("  \([d.year, d.country, d.format, d.label, d.catno].filter { !$0.isEmpty }.joined(separator: " · ")) · \(a.tracks.count) tracks on release · \(album.tracks.count) files").foregroundStyle(Color.slate(500)))
 					.frame(maxWidth: .infinity, alignment: .leading)
+				Button("Sort by disc and track") { a.sortByNumbers() }.buttonStyle(WebButton(kind: .outline, size: .xs)).help("Put the rows in the order of their Disc and Track numbers")
 				Toggle("Import song titles", isOn: $titles).toggleStyle(.checkbox)
 			}.font(.system(size: 14)).padding(.bottom, 12)
 			VStack(alignment: .leading, spacing: 0) {

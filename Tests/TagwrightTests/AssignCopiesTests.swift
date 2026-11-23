@@ -73,4 +73,12 @@ final class AssignCopiesTests: XCTestCase {
 		XCTAssertEqual(a.files.map { [$0.copy, $0.rel ?? -1] }, [[1, 2], [1, 3], [2, 0], [2, 1]])
 		XCTAssertEqual(a.files.map { [$0.ad, $0.at] }, [[1, 1], [1, 2], [2, 1], [2, 2]])
 	}
+
+	/// ADR 0111: the Sort button orders the rows by their typed or default numbers; skipped rows stay last.
+	func testSortByNumbers() {
+		var a = Assignment(album: album(), tracks: release)
+		a.files[0].t = 9; a.files[5].rel = nil
+		a.number(); a.sortByNumbers()
+		XCTAssertEqual(a.files.map(\.i), [1, 0, 2, 3, 4, 5], "disc 1 track 9 goes after disc 1 track 2, before disc 2")
+	}
 }
