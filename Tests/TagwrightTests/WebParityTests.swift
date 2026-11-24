@@ -152,6 +152,7 @@ final class WebParityTests: XCTestCase {
 			}
 			XCTAssertEqual(flat.count, w.count, "tracks of \(id)")
 			for (i, (e, p)) in flat.enumerated() { XCTAssertEqual(Credits.trackTags(r, entry: e, parent: p), w[i], "track \(i) of \(id)") }
+			XCTAssertEqual(Discogs.tracklist(r).map(\.credits), w, "the tracklist's tracks are flat_tracks, parts included (ADR 0109) of \(id)")
 		}
 	}
 

@@ -48,6 +48,9 @@ struct DTrack: Identifiable, Hashable {
 	var disc: Int, number: Int, title: String, artist: String, seconds: Int, subtitle: String
 	var credits = Tags()   // ARTIST and the credit tags, one value per name (ADR 0100)
 	var position = ""   // the Discogs position as written ("A1", "2-3"), TRACK_NUMBER_TEXT
+	var partOf = ""   // the medley this is a part of (ADR 0060, 0109)
+	/// The title the track gives a file: a part of a medley as "Medley (Part)" (ADR 0110).
+	var importTitle: String { partOf.isEmpty ? title : "\(partOf) (\(title))" }
 }
 
 enum Discogs {
@@ -105,10 +108,13 @@ enum Discogs {
 		let fmt = (r["formats"] as? [[String: Any]])?.compactMap { $0["name"] as? String }.joined(separator: ", ") ?? ""
 		return DiscogsHit(id: id, title: "\(artists) - \(r["title"] as? String ?? "")", year: (r["year"] as? Int).map(String.init) ?? "", format: fmt,
 			label: labels.first?["name"] as? String ?? "", catno: labels.first?["catno"] as? String ?? "", country: r["country"] as? String ?? "",
-			thumb: (r["thumb"] as? String) ?? ((r["images"] as? [[String: Any]])?.first?["uri150"] as? String ?? ""), tracks: tracklist(r).count)
+			thumb: (r["thumb"] as? String) ?? ((r["images"] as? [[String: Any]])?.first?["uri150"] as? String ?? ""), tracks: entries(r))
 	}
 
-	static func trackCount(_ id: Int) async -> Int? { (try? await get("releases/\(id)")).map { tracklist($0).count } }
+	/// The release's tracks, medley parts not counted.
+	static func entries(_ r: [String: Any]) -> Int { tracklist(r).filter(\.partOf.isEmpty).count }
+
+	static func trackCount(_ id: Int) async -> Int? { (try? await get("releases/\(id)")).map(entries) }
 
 	// MARK: names (fixtags.clean_name, artist_names)
 
@@ -140,25 +146,35 @@ enum Discogs {
 				continue
 			}
 			var pos = t["position"] as? String ?? ""
-			var mainTitle = title
-			if type == "index", let subs = t["sub_tracks"] as? [[String: Any]], let f = subs.first {
+			let parts = type == "index" ? t["sub_tracks"] as? [[String: Any]] ?? [] : []
+			if let f = parts.first {
 				pos = (f["position"] as? String ?? "").replacingOccurrences(of: #"\.\d+$"#, with: "", options: .regularExpression)
-				mainTitle = title
 			} else if type != "track" { continue }
-			var disc = 1, no = out.count + 1
+			let seen = out.filter(\.partOf.isEmpty)   // parts take their medley's number
+			var disc = 1, no = seen.count + 1
 			if let (d, n) = positions.place(pos) { disc = d; no = n }
-			else if let last = out.last, positions.head == 0 { disc = last.disc; no = (out.filter { $0.disc == disc }.count) + 1 }
-			else { no = out.count + 1 }
+			else if let last = seen.last, positions.head == 0 { disc = last.disc; no = (seen.filter { $0.disc == disc }.count) + 1 }
 			let ta = artistNames(t["artists"] as? [[String: Any]] ?? [])
-			let secs: Int = {
-				let p = (t["duration"] as? String ?? "").split(separator: ":").compactMap { Int($0) }
+			func secs(_ e: [String: Any]) -> Int {
+				let p = (e["duration"] as? String ?? "").split(separator: ":").compactMap { Int($0) }
 				return p.count == 2 ? p[0] * 60 + p[1] : p.count == 3 ? p[0] * 3600 + p[1] * 60 + p[2] : 0
-			}()
+			}
 			let isDisc = heading.range(of: "^" + Positions.discHeading, options: [.regularExpression, .caseInsensitive]) != nil
-			var tr = DTrack(id: out.count, disc: disc, number: no, title: mainTitle, artist: ta.isEmpty ? albumArtist : ta, seconds: secs, subtitle: isDisc ? "" : heading)
+			let whole = parts.isEmpty ? secs(t) : parts.map(secs).reduce(0, +)
+			var tr = DTrack(id: out.count, disc: disc, number: no, title: title, artist: ta.isEmpty ? albumArtist : ta, seconds: whole, subtitle: isDisc ? "" : heading)
 			tr.position = pos
 			tr.credits = Credits.trackTags(r, entry: t, order: order)
 			out.append(tr)
+			// a medley or a work in parts: the entry is one release track (one file), its parts are tracks of their
+			// own for files split by part, on the entry's disc and number (ADR 0060, 0109); ids follow flat_tracks
+			for p in parts {
+				let pa = artistNames(p["artists"] as? [[String: Any]] ?? [])
+				var pt = DTrack(id: out.count, disc: disc, number: no, title: (p["title"] as? String ?? "").trimmingCharacters(in: .whitespaces), artist: pa.isEmpty ? tr.artist : pa, seconds: secs(p), subtitle: tr.subtitle)
+				pt.position = p["position"] as? String ?? ""
+				pt.partOf = title
+				pt.credits = Credits.trackTags(r, entry: p, parent: t, order: order)
+				out.append(pt)
+			}
 		}
 		return out
 	}

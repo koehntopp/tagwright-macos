@@ -74,6 +74,34 @@ final class AssignCopiesTests: XCTestCase {
 		XCTAssertEqual(a.files.map { [$0.ad, $0.at] }, [[1, 1], [1, 2], [2, 1], [2, 2]])
 	}
 
+	/// ADR 0109, 0110: the same with a medley in parts per mix; part files take the parts of their own mix, and the
+	/// title they get is "Medley (Part)".
+	func testMedleyPartsFollowTheirMix() throws {
+		let json = """
+		{"title":"Tales","artists":[{"name":"A","join":""}],"tracklist":[
+		 {"type_":"heading","title":"5.1 Mix"},
+		 {"type_":"track","position":"1","title":"Raven","duration":"3:58"},
+		 {"type_":"index","position":"","title":"Usher","sub_tracks":[{"position":"2.1","title":"Prelude","duration":"2:00"},{"position":"2.2","title":"Fall","duration":"3:30"}]},
+		 {"type_":"heading","title":"Original Stereo Mix"},
+		 {"type_":"track","position":"3","title":"Raven","duration":"3:58"},
+		 {"type_":"index","position":"","title":"Usher","sub_tracks":[{"position":"4.1","title":"Prelude","duration":"2:00"},{"position":"4.2","title":"Fall","duration":"3:30"}]}]}
+		"""
+		let rel = Discogs.tracklist(try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]))
+		XCTAssertEqual(rel.map(\.importTitle), ["Raven", "Usher", "Usher (Prelude)", "Usher (Fall)", "Raven", "Usher", "Usher (Prelude)", "Usher (Fall)"])
+		XCTAssertEqual(rel.map(\.number), [1, 2, 2, 2, 3, 4, 4, 4], "parts take their medley's number")
+		XCTAssertEqual(rel[1].seconds, 330, "a medley lasts as long as its parts")
+		XCTAssertEqual(Discogs.entries(try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])), 4)
+		var tracks: [Track] = []
+		for (d, mix) in [(1, "Original Stereo Mix Of Album"), (2, "DTS 5.1 Surround Mix")] {
+			for (n, t) in ["Raven", "Usher (Prelude)", "Usher (Fall)"].enumerated() {
+				tracks.append(Track(url: URL(fileURLWithPath: "/t/Disc \(d)/\(n).flac"), tags: ["TITLE": [t], "DISCNUMBER": ["\(d)"], "TRACKNUMBER": ["\(n + 1)"], "SET SUBTITLE": [mix]], info: StreamInfo()))
+			}
+		}
+		let a = Assignment(album: Album(url: URL(fileURLWithPath: "/t"), tracks: tracks, cover: nil), tracks: rel)
+		XCTAssertEqual(a.files.map { [$0.copy, $0.rel ?? -1] }, [[1, 4], [1, 6], [1, 7], [2, 0], [2, 2], [2, 3]])
+		XCTAssertEqual(a.files.map { [$0.ad, $0.at] }, [[1, 1], [1, 2], [1, 3], [2, 1], [2, 2], [2, 3]])
+	}
+
 	/// ADR 0111: the Sort button orders the rows by their typed or default numbers; skipped rows stay last.
 	func testSortByNumbers() {
 		var a = Assignment(album: album(), tracks: release)

@@ -119,7 +119,8 @@ enum Assign {
 		for (i, f) in files.enumerated() {
 			let sub = f.tags.first("SET SUBTITLE", "DISCSUBTITLE")
 			for (j, t) in release.enumerated() {
-				var s = similarity(f.title, t.title) * 0.6
+				// a part is also compared as "medley (part)", as files of parts are titled (ADR 0109)
+				var s = max(similarity(f.title, t.title), t.partOf.isEmpty ? 0 : similarity(f.title, "\(t.partOf) \(t.title)")) * 0.6
 				if t.seconds > 0, abs(Int(f.info.duration.rounded()) - t.seconds) <= 8 { s += 0.25 * (1 - Double(abs(Int(f.info.duration.rounded()) - t.seconds)) / 8) }
 				// one title per mix: the subtitle decides; the disc/track number would point at the first mix (ADR 0109)
 				if titles[normWords(t.title).joined(separator: " "), default: 0] > 1 { s += subtitleOverlap(sub, t.subtitle) * 0.3 }
@@ -130,8 +131,9 @@ enum Assign {
 		func match(_ scores: [(Double, Int, Int)]) -> [(Int?, Double)] {
 			var out = [(Int?, Double)](repeating: (nil, 0), count: files.count), usedT = Set<Int>(), taken: [Int: Set<Int>] = [:]
 			let sorted = scores.sorted { $0.0 > $1.0 }
-			for (reuse, least) in [(false, 0.35), (true, 0.6)] {
-				for (s, i, j) in sorted where s >= least && out[i].0 == nil {
+			// whole tracks from 0.35, medley parts from 0.45 (ADR 0060, 0109); then reuse from 0.6 (ADR 0102)
+			for reuse in [false, true] {
+				for (s, i, j) in sorted where s >= (reuse ? 0.6 : release[j].partOf.isEmpty ? 0.35 : 0.45) && out[i].0 == nil {
 					let c = copy(files[i])
 					if reuse ? taken[c, default: []].contains(j) : usedT.contains(j) { continue }
 					out[i] = (j, (s * 100).rounded() / 100); usedT.insert(j); taken[c, default: []].insert(j)

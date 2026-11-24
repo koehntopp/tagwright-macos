@@ -833,7 +833,7 @@ struct Assignment {
 		return files.compactMap { f in
 			guard let r = f.rel else { return nil }
 			let t = album.tracks[f.i]
-			return (Assign.Item(url: t.url, track: tracks[r], disc: f.disc, number: f.track, title: f.nt ?? tracks[r].title, subtitle: (s[f.key] ?? nil) ?? ""), r)
+			return (Assign.Item(url: t.url, track: tracks[r], disc: f.disc, number: f.track, title: f.nt ?? tracks[r].importTitle, subtitle: (s[f.key] ?? nil) ?? ""), r)
 		}
 	}
 }
@@ -886,7 +886,7 @@ struct AssignTable: View {
 		}
 	}
 
-	func ntBinding(_ k: Int, _ r: Int) -> Binding<String> { Binding(get: { a.files[k].nt ?? a.tracks[r].title }, set: { a.files[k].nt = $0 }) }
+	func ntBinding(_ k: Int, _ r: Int) -> Binding<String> { Binding(get: { a.files[k].nt ?? a.tracks[r].importTitle }, set: { a.files[k].nt = $0 }) }
 
 	func row(_ k: Int, _ f: AFile, used: [Int: Int]) -> some View {
 		let t = album.tracks[f.i]
@@ -908,7 +908,7 @@ struct AssignTable: View {
 			Picker("", selection: Binding(get: { f.rel ?? -1 }, set: { v in a.files[k].rel = v < 0 ? nil : v; a.files[k].conf = 1; a.files[k].d = nil; a.files[k].t = nil; a.files[k].nt = nil; a.number() })) {
 				Text("Skip (leave as is)").tag(-1)
 				ForEach(Self.trackGroups(a.tracks), id: \.first!.id) { g in
-					let rows = ForEach(g) { r in Text("\(r.number)  \(r.title)\(r.seconds > 0 ? " (\(Inspector.mmss(Double(r.seconds))))" : "")").tag(r.id) }
+					let rows = ForEach(g) { r in Text("\(r.partOf.isEmpty ? "\(r.number)" : "\u{00a0}\u{00a0}\u{21b3}")  \(r.title)\(r.seconds > 0 ? " (\(Inspector.mmss(Double(r.seconds))))" : "")").tag(r.id) }
 					if let label = Self.groupLabel(g, a.tracks) { Section(label) { rows } } else { rows }
 				}
 			}.labelsHidden().frame(width: 288)
@@ -1096,7 +1096,7 @@ struct DiscogsSheet: View {
 			titlesHint(titles)
 			Text(verbatim: "Always written from Discogs: DISCOGS_RELEASE_ID, ALBUMARTIST, ALBUM, CATALOGNUMBER, ALBUM_FORMAT (each unless its _OVERRIDE tag is set), COMPOSER, PRODUCER, ENGINEER, the other credit tags and the DISCOGS_* tags.\nWritten only where a file has none: a cover, and ARTIST while “Import song titles” is off.")
 				.font(.system(size: 12)).foregroundStyle(Color.slate(500)).fixedSize(horizontal: false, vertical: true).padding(.top, 12)
-			let rest = a.tracks.filter { used[$0.id] == nil }.map(\.title)
+			let rest = a.tracks.filter { t in used[t.id] == nil && t.partOf.isEmpty && !a.tracks.contains { $0.partOf == t.title && used[$0.id] != nil } }.map(\.title)
 			Text("Not in this album: \(rest.isEmpty ? "none" : rest.joined(separator: ", "))").font(.system(size: 12)).foregroundStyle(Color.slate(500)).padding(.top, 4)
 		}
 	}

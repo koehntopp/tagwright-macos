@@ -20,10 +20,11 @@ final class AssignTests: XCTestCase {
 
 	func testTracklist() throws {
 		let t = Discogs.tracklist(try release())
-		XCTAssertEqual(t.count, 4)
+		XCTAssertEqual(t.count, 6)   // the medley and its two parts (ADR 0109)
 		XCTAssertEqual([t[0].disc, t[0].number, t[1].number], [1, 1, 2])
 		XCTAssertEqual([t[2].disc, t[2].number], [2, 5])                       // plain number under a "Disc 2" heading
 		XCTAssertEqual([t[3].disc, t[3].number], [2, 6]); XCTAssertEqual(t[3].title, "Medley")  // a medley is one release track
+		XCTAssertEqual(t[4...].map { [$0.disc, $0.number] }, [[2, 6], [2, 6]]); XCTAssertEqual(t[5].importTitle, "Medley (B)")
 		XCTAssertEqual(t[0].seconds, 131)
 	}
 
