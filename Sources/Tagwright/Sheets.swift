@@ -529,7 +529,11 @@ struct TagEditorSheet: View {
 	}
 
 	func save() {
-		let changed = changed, edited = edited
+		var changed = changed
+		let edited = edited
+		// Sort Album Artist is album-wide: when some tracks lack it, Save writes the shown value to every file, also unedited
+		let sort = (fields["ALBUMARTISTSORT"] ?? "").trimmingCharacters(in: .whitespaces)
+		if !sort.isEmpty && album.missing.contains(where: { $0.label == "No sort artist" }) { changed["ALBUMARTISTSORT"] = sort }
 		if changed.isEmpty && edited.isEmpty { app.sheet = nil; return }
 		if edited.values.contains(where: { [$0.title, $0.disc, $0.track].contains { $0.trimmingCharacters(in: .whitespaces).isEmpty } }) { err = "Title, disc and track must not be empty."; return }
 		app.sheet = nil
