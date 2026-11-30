@@ -2,8 +2,8 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
-enum Filter: String, CaseIterable { case all, needs, ready, fixed
-	var label: String { ["All albums", "Needs input", "Incomplete", "Fixed"][Filter.allCases.firstIndex(of: self)!] }
+enum Filter: String, CaseIterable { case all, needs, ready, fixed, optional
+	var label: String { ["All albums", "Needs input", "Incomplete", "Fixed", "Optional"][Filter.allCases.firstIndex(of: self)!] }
 }
 enum SortKey: String, CaseIterable { case newest = "Newest", title = "Title", artist = "Artist", status = "Status" }
 enum Source: String { case staging, library }
@@ -26,10 +26,20 @@ final class AppState: ObservableObject {
 	/// Album.status reads every track's tags (names, lyrics, issues): computed when an album is loaded, not per redraw.
 	private(set) var statuses: [String: Status] = [:]
 	func status(_ a: Album) -> Status { statuses[a.id] ?? a.status }
+	/// Albums with an optional item read from their files, cached like `statuses`; "Sort artist differs" depends on the
+	/// known sort names and is checked live (ADR 0116).
+	private(set) var optionals: Set<String> = []
+	/// ADR 0114: the Optional filter lists Fixed albums with at least one optional item.
+	func isOptional(_ a: Album) -> Bool { status(a) == .fixed && (optionals.contains(a.id) || a.sortDiffers) }
+	private func cache(_ a: Album) {
+		statuses[a.id] = a.status
+		if a.fileOptional { optionals.insert(a.id) } else { optionals.remove(a.id) }
+	}
 	@Published var scanning = false
 	@Published var filter = Filter.all
 	@Published var sort = SortKey.newest
 	@Published var search = ""
+	@Published var searchOpen = false   // below 1800 pt the search is an icon until opened (ADR 0115)
 	@Published var selection: String? { didSet { if let a = selected, !a.full { refresh(a) } } }
 	@Published var job: String?
 	@Published var logLines: [LogLine] = []
@@ -75,6 +85,34 @@ final class AppState: ObservableObject {
 			if let sel = selection, let to = moved.first(where: { $0.from == sel })?.to { selection = to }
 			if source == .library { rescan() }
 		}
+		sortNamesObserver = NotificationCenter.default.addObserver(forName: SortNames.changed, object: nil, queue: .main) { [weak self] _ in
+			MainActor.assumeIsolated { self?.objectWillChange.send() }
+		}
+		Task { [weak self] in   // the background sort-name pass (ADR 0116), like the web's after each summary pass
+			while !Task.isCancelled {
+				await self?.fillSortNames()
+				try? await Task.sleep(for: .seconds(60))
+			}
+		}
+	}
+	private var sortNamesObserver: NSObjectProtocol?
+	private var sortPass = false
+
+	/// ADR 0116 (app.py fill_mb_sorts): looks up the sort name of library releases not known yet, one at a time
+	/// through the rate-limited client. Unknown releases are stored as ""; when MusicBrainz cannot be reached the
+	/// pass stops and the next one retries.
+	func fillSortNames() async {
+		guard !libraryPath.isEmpty, !sortPass else { return }
+		sortPass = true; defer { sortPass = false }
+		let todo = summaries.mbids(under: URL(fileURLWithPath: libraryPath)).filter { SortNames.name($0) == nil }
+		guard !todo.isEmpty else { return }
+		AppLog.app("MusicBrainz sort artists: looking up \(todo.count) releases")
+		for id in todo {
+			do { _ = try await MusicBrainz.sortName(id) } catch {
+				AppLog.app("MusicBrainz sort artists: stopped, \(error.localizedDescription)")
+				return
+			}
+		}
 	}
 
 	var root: URL? {
@@ -84,13 +122,13 @@ final class AppState: ObservableObject {
 	var selected: Album? { albums.first { $0.id == selection } }
 
 	var counts: [Filter: Int] {
-		var c: [Filter: Int] = [.all: albums.count, .needs: 0, .ready: 0, .fixed: 0]
+		var c: [Filter: Int] = [.all: albums.count, .needs: 0, .ready: 0, .fixed: 0, .optional: albums.filter(isOptional).count]
 		for s in statuses.values { c[Filter(rawValue: s.rawValue)!, default: 0] += 1 }
 		return c
 	}
 
 	var shown: [Album] {
-		var a = albums.filter { filter == .all || status($0).rawValue == filter.rawValue }
+		var a = albums.filter { filter == .all || (filter == .optional ? isOptional($0) : status($0).rawValue == filter.rawValue) }
 		let q = search.lowercased()
 		if !q.isEmpty { a = a.filter { [$0.name, $0.title, $0.artist, $0.discogsID, $0.mbid].contains { $0.lowercased().contains(q) } } }
 		if listView, let t = tableSort { return a.sorted { AlbumColumn.less(t.key, t.asc, $0, $1) } }
@@ -155,6 +193,8 @@ final class AppState: ObservableObject {
 				return (all, dates, Dictionary(all.map { ($0.id, $0.status) }, uniquingKeysWith: { a, _ in a }))
 			}.value
 			statuses = result.2; albums = result.0; mtimes = result.1; scanning = false
+			optionals = Set(result.0.filter(\.fileOptional).map(\.id))
+			Task { await fillSortNames() }
 			if selected == nil { selection = shown.first?.id }
 		}
 	}
@@ -167,7 +207,7 @@ final class AppState: ObservableObject {
 		guard let i = albums.firstIndex(where: { $0.id == a.id }) else { return }
 		let files = albumFiles(a.url)
 		if let n = Scanner.loadAlbum(folder: a.url, files: files, minCover: minCover) {
-			statuses[n.id] = n.status; albums[i] = n
+			cache(n); albums[i] = n
 			summaries.put(n, sig: Summaries.signature(folder: a.url, files: files)); summaries.saveSoon()
 		} else { statuses[a.id] = nil; albums.remove(at: i) }
 	}
@@ -339,7 +379,7 @@ final class AppState: ObservableObject {
 						t["MUSICBRAINZ_ALBUMID"] = [d.id]; t["MUSICBRAINZ_ALBUM_URL"] = ["https://musicbrainz.org/release/\(d.id)"]
 						if !d.groupID.isEmpty { t["MUSICBRAINZ_RELEASE_GROUPID"] = [d.groupID]; t["MUSICBRAINZ_RELEASE_GROUP_URL"] = ["https://musicbrainz.org/release-group/\(d.groupID)"] }
 						if !d.artistIDs.isEmpty { t["MUSICBRAINZ_ALBUMARTISTID"] = d.artistIDs; t["MUSICBRAINZ_ALBUMARTIST_URL"] = d.artistIDs.map { "https://musicbrainz.org/artist/\($0)" } }
-						for (k, v) in [("BARCODE", d.barcode), ("ASIN", d.asin), ("MUSICBRAINZ_ALBUM_RELEASECOUNTRY", d.country), ("MUSICBRAINZ_ALBUMSTATUS", d.status), ("MUSICBRAINZ_ALBUMTYPE", d.groupTypes)] where !v.isEmpty && t.first(k).isEmpty { t[k] = [v] }
+						for (k, v) in [("BARCODE", d.barcode), ("ASIN", d.asin), ("MUSICBRAINZ_ALBUM_RELEASECOUNTRY", d.country), ("MUSICBRAINZ_ALBUMSTATUS", d.status), ("MUSICBRAINZ_ALBUMTYPE", d.groupTypes), ("ALBUMARTISTSORT", d.artistSort)] where !v.isEmpty && t.first(k).isEmpty { t[k] = [v] }
 						if let (it, ids) = byURL[url.path] {
 							if !ids.isEmpty { t["MUSICBRAINZ_ARTISTID"] = ids; t["MUSICBRAINZ_ARTIST_URL"] = ids.map { "https://musicbrainz.org/artist/\($0)" } }
 							if importTitles {

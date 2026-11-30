@@ -74,12 +74,14 @@ struct Issue: Identifiable {
 }
 
 struct Missing: Identifiable {
-	var step: StepID
+	var step: StepID?   // nil: fixed in the tag editor, not by a step (ADR 0116, web `action: 'album'`)
 	var label: String
 	var count: Int
 	var of: Int
 	var tracks: [String]
-	var id: Int { step.rawValue }
+	var note = ""
+	var optional: Bool { step?.optional ?? true }
+	var id: String { label }
 }
 
 struct Track: Identifiable {
@@ -282,12 +284,34 @@ struct Album: Identifiable {
 			if s == .tags && m.isEmpty { return nil }
 			guard !m.isEmpty else { return nil }
 			return Missing(step: s, label: labels[s.rawValue], count: m.count, of: tracks.count, tracks: m.prefix(12).map(\.title))
+		} + sortItems
+	}
+
+	/// ADR 0116: the optional sort artist items, for albums with a Discogs release ID. "Sort artist differs" compares
+	/// the first file's ALBUMARTISTSORT with the known sort name of the album's MusicBrainz release (SortNames).
+	var sortItems: [Missing] {
+		guard !discogsID.isEmpty else { return [] }
+		var out: [Missing] = []
+		let bad = tracks.filter { $0.tags.first("ALBUMARTISTSORT").isEmpty }
+		if !bad.isEmpty { out.append(Missing(step: nil, label: "No sort artist", count: bad.count, of: tracks.count, tracks: bad.prefix(12).map(\.title))) }
+		if sortDiffers, let mb = SortNames.name(mbid) {
+			out.append(Missing(step: nil, label: "Sort artist differs", count: tracks.count, of: tracks.count, tracks: tracks.prefix(12).map(\.title), note: "MusicBrainz: \(mb)"))
 		}
+		return out
+	}
+
+	/// An optional item read from the files (lyrics, no sort artist): cached per load by AppState.
+	var fileOptional: Bool { missing.contains { $0.optional && $0.label != "Sort artist differs" } }
+
+	var sortDiffers: Bool {
+		guard !discogsID.isEmpty, !mbid.isEmpty, let mb = SortNames.name(mbid), !mb.isEmpty else { return false }
+		let own = tracks.first?.tags.first("ALBUMARTISTSORT") ?? ""
+		return !own.isEmpty && own != mb
 	}
 
 	var pillText: String {
-		if status == .ready, let m = missing.first(where: { !$0.step.optional }) {
-			let extra = missing.filter { !$0.step.optional }.count - 1
+		if status == .ready, let m = missing.first(where: { !$0.optional }) {
+			let extra = missing.filter { !$0.optional }.count - 1
 			return extra > 0 ? "\(m.label) +\(extra)" : m.label
 		}
 		return status.label

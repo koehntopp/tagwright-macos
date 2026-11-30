@@ -14,6 +14,8 @@ struct TagwrightApp: App {
 							if o == "lyrics" { app.lyricsTrack = app.selected?.tracks.first?.id }
 							if o == "tracks" { app.editorTab = 1 }
 							if o == "list" { app.listView = true }
+							if let f = Filter(rawValue: ProcessInfo.processInfo.environment["TW_FILTER"] ?? "") { app.filter = f; app.selection = app.shown.first?.id }   // TW_FILTER=optional
+							if let w = Double(ProcessInfo.processInfo.environment["TW_WIDTH"] ?? ""), let win = NSApp.windows.first { win.setContentSize(NSSize(width: w, height: 960)) }   // TW_WIDTH=1580
 							if let d = Int(ProcessInfo.processInfo.environment["TW_DISC"] ?? ""), let id = app.selection { app.discSel = (id, d) }   // TW_DISC=n: that disc's artwork
 							app.sheet = ["discogs": .discogs, "musicbrainz": .musicbrainz, "tageditor": .tagEditor, "tracks": .tagEditor, "library": .library, "settings": .settings, "lyrics": .lyrics, "move": .move, "album": .albumEdit, "coverdelete": .coverDelete][o] }
 					}
@@ -41,7 +43,7 @@ struct RootView: View {
 		GeometryReader { g in
 			let side: CGFloat = g.size.width >= 1600 ? 720 : 600   // web: w-[600px] min-[1600px]:w-[720px]
 			VStack(spacing: 0) {
-				TopBar(searchFocus: $searchFocus, side: side, wide: g.size.width >= 1600)
+				TopBar(searchFocus: $searchFocus, side: side, huge: g.size.width >= 1800)
 				Rectangle().fill(Color.slate(200)).frame(height: 1)
 				HStack(spacing: 0) {
 					Board()
@@ -54,7 +56,7 @@ struct RootView: View {
 			.overlay(alignment: .bottomTrailing) { if let t = app.toast { ToastView(toast: t).padding(24).transition(.move(edge: .bottom).combined(with: .opacity)) } }
 			.animation(.easeOut(duration: 0.2), value: app.toast)
 		}
-		.background(Button("") { searchFocus = true }.keyboardShortcut("k").opacity(0))
+		.background(Button("") { app.searchOpen = true; DispatchQueue.main.async { searchFocus = true } }.keyboardShortcut("k").opacity(0))
 		.onChange(of: app.sheet) { _, s in if s != nil { searchFocus = false } }
 	}
 }
@@ -127,52 +129,69 @@ struct ToastView: View {
 	}
 }
 
+/// ADR 0115: a compact top bar that fits at 1440 pt. Below 1800 pt the app icon is hidden and the search is a round
+/// icon that opens the field over the folder switch, Rescan and the view toggle; Settings sits at the right end.
 struct TopBar: View {
 	@EnvironmentObject var app: AppState
 	var searchFocus: FocusState<Bool>.Binding
 	var side: CGFloat
-	var wide: Bool
+	var huge: Bool
 	@State private var searchOver = false
 	var body: some View {
-		HStack(spacing: 8) {
-			Image(nsImage: Asset.logo.image).resizable().frame(width: 32, height: 32).padding(.trailing, 8)
+		let open = huge || app.searchOpen || !app.search.isEmpty
+		HStack(spacing: 4) {
+			if huge { Image(nsImage: Asset.logo.image).resizable().frame(width: 32, height: 32).padding(.trailing, 4) }
 			HStack(spacing: 4) {
 				ForEach(Filter.allCases, id: \.self) { f in FilterButton(f: f) }
 			}.fixedSize()
-			Spacer(minLength: 8)
-			SourceSwitch()
+			Spacer(minLength: 4)
 			// ADR 0095: the folder switch, Rescan, the view pill and the search as one group
-			RoundIcon(icon: .refreshCw, help: "Rescan folder", spinning: app.scanning) { app.rescan(fresh: true); app.notify("Rescanned", kind: .success) }
-			HStack(spacing: 2) {
-				ViewToggle(icon: .layoutGrid, on: !app.listView, help: "Card view") { app.listView = false }
-				ViewToggle(icon: .list, on: app.listView, help: "List view") { app.listView = true }
+			HStack(spacing: 4) {
+				SourceSwitch()
+				RoundIcon(icon: .refreshCw, help: "Rescan folder", spinning: app.scanning) { app.rescan(fresh: true); app.notify("Rescanned", kind: .success) }
+				HStack(spacing: 2) {
+					ViewToggle(icon: .layoutGrid, on: !app.listView, help: "Card view") { app.listView = false }
+					ViewToggle(icon: .list, on: app.listView, help: "List view") { app.listView = true }
+				}
+				.padding(2).frame(height: 36).background(.white, in: Capsule()).overlay(Capsule().stroke(Color.slate(300)))
+				if huge { searchField } else if !open {
+					Button { app.searchOpen = true; DispatchQueue.main.async { searchFocus.wrappedValue = true } } label: {
+						LucideIcon(icon: .search, size: 16).foregroundStyle(Color.slate(600)).frame(width: 36, height: 36)
+							.background(.white, in: Circle()).overlay(Circle().stroke(Color.slate(300))).contentShape(Circle())
+					}.buttonStyle(.plain).help("Search albums, artists, IDs (⌘K)")
+				}
 			}
-			.padding(2).frame(height: 36).background(.white, in: Capsule()).overlay(Capsule().stroke(Color.slate(300)))
-			HStack(spacing: 8) {
-				LucideIcon(icon: .search, size: 16).foregroundStyle(Color.slate(400))
-				TextField("Search", text: $app.search).textFieldStyle(.plain).font(.system(size: 14)).focused(searchFocus)
-				if !app.search.isEmpty && (searchOver || searchFocus.wrappedValue) { ClearX { app.search = ""; searchFocus.wrappedValue = true } }
-			}
-			.onHover { searchOver = $0 }
-			.padding(.horizontal, 12).frame(minWidth: 80, idealWidth: 288, maxWidth: 288).frame(height: 36)
-			.background(.white, in: Capsule()).overlay(Capsule().stroke(Color.slate(300))).help("Search albums, artists, IDs (⌘K)")
-			if app.playing != nil {
-				Button { app.stopPlayback() } label: {
-					HStack(spacing: 8) { EqBars(); LucideIcon(icon: .square, size: 14).overlay(Rectangle().fill(Color.slate(800)).padding(3)); Text("Stop").font(.system(size: 15)) }
-						.foregroundStyle(Color.slate(800)).padding(.horizontal, 12).frame(height: 36)
-						.background(Color.yellow(100), in: Capsule()).overlay(Capsule().stroke(Color.yellow(400)))
-				}.buttonStyle(.plain).help("Stop playback").padding(.trailing, 4)
-			}
-			RoundIcon(icon: .settings, size: 20, help: "Settings") { app.sheet = .settings }.padding(.trailing, 12)
+			.overlay(alignment: .trailing) { if open && !huge { searchField.frame(width: 288) } }
 			HStack(spacing: 8) {
 				LibraryIndicator(lib: app.library) { app.sheet = .library }
 				Rectangle().fill(Color.slate(300)).frame(width: 1, height: 32)
 				PipelineStatus()
+				if app.playing != nil {
+					Button { app.stopPlayback() } label: {
+						HStack(spacing: 8) { EqBars(); LucideIcon(icon: .square, size: 14).overlay(Rectangle().fill(Color.slate(800)).padding(3)); Text("Stop").font(.system(size: 15)) }
+							.foregroundStyle(Color.slate(800)).padding(.horizontal, 12).frame(height: 36)
+							.background(Color.yellow(100), in: Capsule()).overlay(Capsule().stroke(Color.yellow(400)))
+					}.buttonStyle(.plain).help("Stop playback")
+				}
+				RoundIcon(icon: .settings, size: 20, help: "Settings") { app.sheet = .settings }
 			}
 			.padding(.horizontal, 16).frame(width: side).frame(maxHeight: .infinity)
 			.overlay(alignment: .leading) { Rectangle().fill(Color.slate(200)).frame(width: 1) }
+			.padding(.leading, 4)
 		}
-		.padding(.leading, 24).frame(height: 56).background(Color.topBar)
+		.padding(.leading, 16).frame(height: 56).background(Color.topBar)
+		.onChange(of: searchFocus.wrappedValue) { _, f in if !f && app.search.isEmpty { app.searchOpen = false } }
+	}
+
+	private var searchField: some View {
+		HStack(spacing: 8) {
+			LucideIcon(icon: .search, size: 16).foregroundStyle(Color.slate(400))
+			TextField("Search", text: $app.search).textFieldStyle(.plain).font(.system(size: 14)).focused(searchFocus)
+			if !app.search.isEmpty && (searchOver || searchFocus.wrappedValue) { ClearX { app.search = ""; searchFocus.wrappedValue = true } }
+		}
+		.onHover { searchOver = $0 }
+		.padding(.horizontal, 12).frame(minWidth: 80, idealWidth: 288, maxWidth: 288).frame(height: 36)
+		.background(.white, in: Capsule()).overlay(Capsule().stroke(Color.slate(300))).help("Search albums, artists, IDs (⌘K)")
 	}
 }
 
@@ -186,11 +205,11 @@ struct FilterButton: View {
 			if active { app.cycleSort() } else { app.filter = f }
 			app.tableSort = nil
 		} label: {
-			HStack(spacing: 8) {
-				Text(f.label).font(.system(size: 15, weight: .medium)).foregroundStyle(active ? Color.slate(900) : Color.slate(600))
-				Text("\(app.counts[f] ?? 0)").font(.system(size: 15)).foregroundStyle(Color.slate(400))
+			HStack(spacing: 4) {
+				Text(f.label).font(.system(size: 13, weight: .medium)).foregroundStyle(active ? Color.slate(900) : Color.slate(600))
+				Text("\(app.counts[f] ?? 0)").font(.system(size: 13)).foregroundStyle(Color.slate(400))
 			}
-			.padding(.horizontal, 16).frame(height: 36)
+			.padding(.horizontal, 8).frame(height: 36)
 			.background(active ? Color.white : over ? Color.white.opacity(0.6) : .clear, in: Capsule())
 			.shadow(color: .black.opacity(active ? 0.06 : 0), radius: 1, y: 1)
 			.contentShape(Capsule())
@@ -228,19 +247,18 @@ struct ViewToggle: View {
 	}
 }
 
-/// The Staging / Library switch: w-48, the whole control toggles.
+/// The Staging / Library switch: the whole control toggles (ADR 0115).
 struct SourceSwitch: View {
 	@EnvironmentObject var app: AppState
 	var body: some View {
 		let lib = app.source == .library
 		Button { app.switchSource(lib ? .staging : .library) } label: {
 			HStack(spacing: 8) {
-				Text("Staging").foregroundStyle(lib ? Color.slate(400) : Color.slate(900))
 				Capsule().fill(lib ? Color.slate(700) : Color.slate(300)).frame(width: 36, height: 20)
 					.overlay(alignment: lib ? .trailing : .leading) { Circle().fill(.white).frame(width: 16, height: 16).shadow(radius: 1).padding(2) }
-				Text("Library").foregroundStyle(lib ? Color.slate(900) : Color.slate(400))
+				Text(lib ? "Library" : "Staging").foregroundStyle(Color.slate(900)).frame(width: 48, alignment: .leading)   // the active folder only (ADR 0115)
 			}
-			.font(.system(size: 15, weight: .medium)).padding(.horizontal, 16).frame(width: 192, height: 36)
+			.font(.system(size: 13, weight: .medium)).padding(.horizontal, 12).frame(height: 36)
 			.background(.white, in: Capsule()).overlay(Capsule().stroke(Color.slate(300))).contentShape(Capsule())
 			.animation(.easeOut(duration: 0.15), value: lib)
 		}

@@ -53,6 +53,18 @@ final class Summaries: @unchecked Sendable {   // state behind `lock`
 		lock.lock(); albums[a.url.path] = e; dirty = true; lock.unlock()
 	}
 
+	/// The MusicBrainz release IDs of the stored albums under `root`, from the first file (ADR 0116).
+	func mbids(under root: URL) -> [String] {
+		let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+		lock.lock(); defer { lock.unlock() }
+		var out: [String] = []
+		for k in albums.keys.sorted() where k == root.path || k.hasPrefix(prefix) {
+			let id = albums[k]?.tracks.first?.tags.first("MUSICBRAINZ_ALBUMID", "MUSICBRAINZ ALBUM ID").lowercased() ?? ""
+			if UUID(uuidString: id) != nil && !out.contains(id) { out.append(id) }
+		}
+		return out
+	}
+
 	/// Drops entries under `root` whose folder was not seen in the last scan.
 	func prune(root: URL, keep: Set<String>) {
 		let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"

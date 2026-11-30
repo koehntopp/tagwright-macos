@@ -306,6 +306,7 @@ struct Shell<Content: View, Header: View>: View {
 	var saveDisabled = false
 	var danger = false
 	var cancelLabel = "Cancel"
+	var dirty = false   // unsaved changes: said in the footer, Save ringed (ADR 0117)
 	var save: (() -> Void)? = nil
 	var onClose: () -> Void
 	@ViewBuilder var header: Header
@@ -322,9 +323,13 @@ struct Shell<Content: View, Header: View>: View {
 			content.padding(.top, 12)
 			if let err, !err.isEmpty { Text(err).font(.system(size: 14)).foregroundStyle(Color.rose(600)).padding(.top, 8) }
 			HStack(spacing: 8) {
+				if dirty { Text("Unsaved changes: Save keeps them, Cancel discards them.").font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber(600)) }
 				Spacer()
 				Button(cancelLabel, action: onClose).buttonStyle(WebButton(kind: .outline)).keyboardShortcut(.cancelAction)
-				if let save, let saveLabel { Button(saveLabel, action: save).buttonStyle(WebButton(kind: danger ? .danger : .primary)).disabled(saveDisabled) }
+				if let save, let saveLabel {
+					Button(saveLabel, action: save).buttonStyle(WebButton(kind: danger ? .danger : .primary)).disabled(saveDisabled)
+						.overlay { if dirty { RoundedRectangle(cornerRadius: 10).stroke(Color.amber(400), lineWidth: 2).padding(-4) } }
+				}
 			}.padding(.top, 16)
 		}
 		.padding(24)
@@ -338,8 +343,8 @@ struct Shell<Content: View, Header: View>: View {
 }
 
 extension Shell where Header == EmptyView {
-	init(title: String, width: CGFloat = 640, err: String? = nil, saveLabel: String? = "Save", saveDisabled: Bool = false, danger: Bool = false, cancelLabel: String = "Cancel", save: (() -> Void)? = nil, onClose: @escaping () -> Void, @ViewBuilder content: () -> Content) {
-		self.init(title: title, width: width, err: err, saveLabel: saveLabel, saveDisabled: saveDisabled, danger: danger, cancelLabel: cancelLabel, save: save, onClose: onClose, header: { EmptyView() }, content: content)
+	init(title: String, width: CGFloat = 640, err: String? = nil, saveLabel: String? = "Save", saveDisabled: Bool = false, danger: Bool = false, cancelLabel: String = "Cancel", dirty: Bool = false, save: (() -> Void)? = nil, onClose: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+		self.init(title: title, width: width, err: err, saveLabel: saveLabel, saveDisabled: saveDisabled, danger: danger, cancelLabel: cancelLabel, dirty: dirty, save: save, onClose: onClose, header: { EmptyView() }, content: content)
 	}
 }
 

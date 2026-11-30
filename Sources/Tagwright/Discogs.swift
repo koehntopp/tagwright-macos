@@ -312,6 +312,29 @@ struct MBHit: Identifiable, Hashable {
 	var thumbOK = true
 }
 
+/// Known sort names of MusicBrainz releases (ADR 0116, app.py mb_sorts): release ID -> sort artist, "" for a
+/// release MusicBrainz does not know. Kept in Application Support as mb-sort-names.json, updated by every lookup.
+enum SortNames {
+	static let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Tagwright/mb-sort-names.json")
+	private static let lock = NSLock()
+	nonisolated(unsafe) private static var known: [String: String] = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+
+	static func name(_ id: String) -> String? { lock.lock(); defer { lock.unlock() }; return known[id.lowercased()] }
+
+	static func remember(_ id: String, _ sort: String, save: Bool = true) {   // save: false in tests
+		lock.lock()
+		guard known[id.lowercased()] != sort else { lock.unlock(); return }
+		known[id.lowercased()] = sort
+		let d = save ? try? JSONEncoder().encode(known) : nil
+		lock.unlock()
+		guard let d else { return }
+		try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+		try? d.write(to: url, options: .atomic)
+		Task { @MainActor in NotificationCenter.default.post(name: changed, object: nil) }
+	}
+	static let changed = Notification.Name("SortNamesChanged")
+}
+
 struct MBRelease {
 	var id: String, year: String, tracks: Int, discogsIDs: [Int], group: String
 }
@@ -322,11 +345,17 @@ enum MusicBrainz {
 	static let diskCache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Tagwright/musicbrainz")
 
 	/// The release's artist credit with each artist's sort name and the join phrases (app.py mb_sort_names, ADR 0112);
-	/// the light lookup of ADR 0117. Empty when MusicBrainz does not know the release.
+	/// the light lookup of ADR 0117. Empty when MusicBrainz does not know the release. Remembered in SortNames (ADR 0116).
 	static func sortName(_ id: String) async throws -> String {
 		let r: [String: Any]
-		do { r = try await get("release/\(id.lowercased())", ["inc": "artist-credits"]) } catch let e as StepError where e.message == "MusicBrainz: not found" { return "" }
-		return (r["artist-credit"] as? [[String: Any]] ?? []).map { c in
+		do { r = try await get("release/\(id.lowercased())", ["inc": "artist-credits"]) } catch let e as StepError where e.message == "MusicBrainz: not found" { SortNames.remember(id, ""); return "" }
+		let s = sortNames(r["artist-credit"])
+		SortNames.remember(id, s)
+		return s
+	}
+
+	static func sortNames(_ credit: Any?) -> String {
+		(credit as? [[String: Any]] ?? []).map { c in
 			let sort = (c["artist"] as? [String: Any])?["sort-name"] as? String ?? ""
 			return (sort.isEmpty ? c["name"] as? String ?? "" : sort) + (c["joinphrase"] as? String ?? "")
 		}.joined()
@@ -341,18 +370,23 @@ enum MusicBrainz {
 		let file = path.hasPrefix("release/") ? diskCache.appendingPathComponent(SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined() + ".json") : nil
 		if let file, let m = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, -m.timeIntervalSinceNow < 30 * 86400,
 			let d = try? Data(contentsOf: file), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { cache[key] = j; return j }
-		var r = URLRequest(url: c.url!)
+		var r = URLRequest(url: c.url!, timeoutInterval: 20)
 		r.setValue("Tagwright/1.0 (+https://github.com/koehntopp/tagwright)", forHTTPHeaderField: "User-Agent")
-		for attempt in 0..<4 {
+		// musicbrainz.py: 429/502/503/504, timeouts and dropped connections are retried twice after 5 s (MusicBrainz
+		// drops or stalls single requests when it is busy).
+		for attempt in 0..<3 {
 			await limiter.wait()
-			let (d, resp) = try await URLSession.shared.data(for: r)
+			let d: Data, resp: URLResponse
+			do { (d, resp) = try await URLSession.shared.data(for: r) } catch let e as URLError where attempt < 2 && e.code != .cancelled {
+				try await Task.sleep(for: .seconds(5)); continue
+			}
 			switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
 			case 200:
 				let j = (try JSONSerialization.jsonObject(with: d) as? [String: Any]) ?? [:]
 				cache[key] = j
 				if let file { try? FileManager.default.createDirectory(at: diskCache, withIntermediateDirectories: true); try? d.write(to: file, options: .atomic) }
 				return j
-			case 429, 503 where attempt < 3: try await Task.sleep(for: .seconds(5)); continue
+			case 429, 502, 503, 504 where attempt < 2: try await Task.sleep(for: .seconds(5)); continue
 			case 404: throw StepError("MusicBrainz: not found")
 			case let s: throw StepError("MusicBrainz answered \(s)")
 			}
@@ -404,6 +438,7 @@ enum MusicBrainz {
 		var tracks: [DTrack]; var trackArtistIDs: [[String]]
 		var year = "", format = "", label = "", catno = "", groupTitle = "", groupFirst = ""
 		var artists: [(id: String, name: String)] = []
+		var artistSort = ""   // ADR 0112: filled into an empty ALBUMARTISTSORT on Apply
 	}
 
 	/// Full release with its tracks (ADR 0078: MusicBrainz tracks carry disc, position on the medium, title, artist, length).
@@ -432,6 +467,8 @@ enum MusicBrainz {
 		d.catno = li.compactMap { $0["catalog-number"] as? String }.first ?? ""
 		d.groupTitle = g["title"] as? String ?? ""
 		d.groupFirst = String((g["first-release-date"] as? String ?? "").prefix(4))
+		d.artistSort = sortNames(r["artist-credit"])
+		SortNames.remember(id, d.artistSort)
 		d.artists = (r["artist-credit"] as? [[String: Any]] ?? []).compactMap { c in (c["artist"] as? [String: Any]).flatMap { a in (a["id"] as? String).map { ($0, c["name"] as? String ?? a["name"] as? String ?? "") } } }
 		return d
 	}

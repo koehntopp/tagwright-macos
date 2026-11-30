@@ -346,7 +346,7 @@ struct TagEditorSheet: View {
 	var t0: Tags { album.tracks.first?.tags ?? [:] }
 
 	var body: some View {
-		Shell(title: "Tag editor", width: 1152, err: err, save: save, onClose: { app.sheet = nil }) {
+		Shell(title: "Tag editor", width: 1152, err: err, dirty: loaded && (!changed.isEmpty || !edited.isEmpty), save: save, onClose: { app.sheet = nil }) {
 			Spacer()
 			Picker("", selection: $tab) { Text("Album").tag(0); Text("Tracks").tag(1); Text("Discogs").tag(2); Text("MusicBrainz").tag(3); Text("Other").tag(4) }
 				.pickerStyle(.segmented).labelsHidden().frame(width: 460).padding(.trailing, 24)
@@ -517,11 +517,19 @@ struct TagEditorSheet: View {
 
 	// MARK: save (the dialog closes at once; the step circles spin until it is written)
 
+	var changed: [String: String] {
+		var out: [String: String] = [:]
+		for k in Self.overrideKeys where (fields[k] ?? "").trimmingCharacters(in: .whitespaces) != Self.shown(t0, k) { out[k] = fields[k] ?? "" }
+		return out
+	}
+	var edited: [String: TrackRow] {
+		var out: [String: TrackRow] = [:]
+		for r in rows { if let o = album.tracks.first(where: { $0.id == r.id }), TrackRow(track: o) != r { out[r.id] = r } }
+		return out
+	}
+
 	func save() {
-		var changed: [String: String] = [:]
-		for k in Self.overrideKeys where (fields[k] ?? "").trimmingCharacters(in: .whitespaces) != Self.shown(t0, k) { changed[k] = fields[k] ?? "" }
-		var edited: [String: TrackRow] = [:]
-		for r in rows { if let o = album.tracks.first(where: { $0.id == r.id }), TrackRow(track: o) != r { edited[r.id] = r } }
+		let changed = changed, edited = edited
 		if changed.isEmpty && edited.isEmpty { app.sheet = nil; return }
 		if edited.values.contains(where: { [$0.title, $0.disc, $0.track].contains { $0.trimmingCharacters(in: .whitespaces).isEmpty } }) { err = "Title, disc and track must not be empty."; return }
 		app.sheet = nil

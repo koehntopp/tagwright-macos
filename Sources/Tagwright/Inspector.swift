@@ -140,15 +140,19 @@ struct Inspector: View {
 		if let c = app.mbCheck[a.id], !c.mismatches.isEmpty {
 			noteBox(.error, "Mismatch", action: ("MusicBrainz", true, "", { app.sheet = .musicbrainz })) { ForEach(c.mismatches, id: \.self) { Text($0) } }
 		}
-		let req = a.missing.filter { !$0.step.optional }, opt = a.missing.filter(\.step.optional)
+		let req = a.missing.filter { !$0.optional }, opt = a.missing.filter(\.optional)
 		ForEach([(false, req), (true, opt)], id: \.0) { optional, items in
 			if !items.isEmpty {
-				let holdsRun = optional ? req.isEmpty : true   // Run fixes sits on the first of the two boxes
+				// Run fixes sits on the first of the two boxes; the pipeline does not fix tag editor items (ADR 0116)
+				let holdsRun = optional ? req.isEmpty && items.contains { $0.step != nil } : true
 				noteBox(optional ? .info : .error, optional ? "Optional" : "Missing", action: holdsRun ? ("Run fixes", canRun, "Run the pipeline for the missing data", { app.run(a) }) : nil) {
 					ForEach(items) { m in
-						Button { stepSel = m.step; tracksOpen = true } label: {
-							(Text(m.label).fontWeight(.medium) + Text(" on \(m.count == m.of ? "all \(m.of) tracks" : "\(m.count) of \(m.of) tracks")")).frame(maxWidth: .infinity, alignment: .leading)
-						}.buttonStyle(UnderlineOnHover()).help("Mark these tracks in the track list")
+						Button { if let s = m.step { stepSel = s; tracksOpen = true } else { app.editorTab = 0; app.sheet = .tagEditor } } label: {
+							VStack(alignment: .leading, spacing: 0) {
+								Text(m.label).fontWeight(.medium) + Text(" on \(m.count == m.of ? "all \(m.of) tracks" : "\(m.count) of \(m.of) tracks")")
+								if !m.note.isEmpty { Text(m.note).font(.system(size: 12)) }
+							}.frame(maxWidth: .infinity, alignment: .leading)
+						}.buttonStyle(UnderlineOnHover()).help(m.step == nil ? "Open the tag editor" : "Mark these tracks in the track list")
 					}
 				}
 			}

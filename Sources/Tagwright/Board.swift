@@ -39,7 +39,7 @@ struct CardView: View {
 				if !album.missing.isEmpty {
 					FlowRow {
 						ForEach(album.missing) { m in
-							let opt = m.step.optional
+							let opt = m.optional
 							Pill(text: "\(m.label) \(m.count)", fg: opt ? .sky(700) : .rose(700), bg: opt ? .sky(100) : .rose(100))
 								.overlay(Capsule().stroke(opt ? Color.sky(200) : .rose(200)))
 								.help("\(m.count) of \(m.of) tracks: \(m.tracks.prefix(5).joined(separator: ", "))\(m.tracks.count > 5 ? ", …" : "")")
