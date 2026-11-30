@@ -321,6 +321,17 @@ enum MusicBrainz {
 	nonisolated(unsafe) static var cache: [String: Any] = [:]
 	static let diskCache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Tagwright/musicbrainz")
 
+	/// The release's artist credit with each artist's sort name and the join phrases (app.py mb_sort_names, ADR 0112);
+	/// the light lookup of ADR 0117. Empty when MusicBrainz does not know the release.
+	static func sortName(_ id: String) async throws -> String {
+		let r: [String: Any]
+		do { r = try await get("release/\(id.lowercased())", ["inc": "artist-credits"]) } catch let e as StepError where e.message == "MusicBrainz: not found" { return "" }
+		return (r["artist-credit"] as? [[String: Any]] ?? []).map { c in
+			let sort = (c["artist"] as? [String: Any])?["sort-name"] as? String ?? ""
+			return (sort.isEmpty ? c["name"] as? String ?? "" : sort) + (c["joinphrase"] as? String ?? "")
+		}.joined()
+	}
+
 	static func get(_ path: String, _ q: [String: String]) async throws -> [String: Any] {
 		var c = URLComponents(string: "https://musicbrainz.org/ws/2/\(path)")!
 		c.queryItems = q.map { URLQueryItem(name: $0.key, value: $0.value) } + [URLQueryItem(name: "fmt", value: "json")]

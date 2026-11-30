@@ -331,7 +331,7 @@ struct TagEditorSheet: View {
 
 	init(album: Album, startTab: Int = 0) { self.album = album; self.startTab = startTab; _tab = State(initialValue: startTab) }
 
-	static let overrideKeys = ["ALBUM_ARTIST_OVERRIDE", "ALBUM_TITLE_OVERRIDE", "ALBUM_FORMAT", "ALBUM_EDITION", "CATALOGNUMBER_OVERRIDE"]   // ALBUM_FORMAT is a plain field (ADR 0097)
+	static let overrideKeys = ["ALBUM_ARTIST_OVERRIDE", "ALBUM_TITLE_OVERRIDE", "ALBUMARTISTSORT", "ALBUM_FORMAT", "ALBUM_EDITION", "CATALOGNUMBER_OVERRIDE"]   // ALBUM_FORMAT is a plain field (ADR 0097); ALBUMARTISTSORT (ADR 0112)
 
 	@State private var tab: Int
 	@State private var fields: [String: String] = [:]
@@ -339,6 +339,9 @@ struct TagEditorSheet: View {
 	@State private var err: String?
 	@State private var loaded = false
 	@State private var contentH: CGFloat = 300
+	@State private var mbSort = ""   // the MusicBrainz sort name of the album artist (ADR 0112)
+	@State private var mbState = ""   // "", "loading" or "failed" (ADR 0117)
+	@State private var mbTry = 0
 
 	var t0: Tags { album.tracks.first?.tags ?? [:] }
 
@@ -354,6 +357,7 @@ struct TagEditorSheet: View {
 		}
 		.onAppear { if !loaded { load(); loaded = true } }
 		.onChange(of: album.tracks.map(\.url)) { load() }   // the watcher moved or renamed the files (ADR 0037)
+		.task(id: "\(album.mbid)#\(mbTry)") { await lookUpSort() }
 	}
 
 	var tabContent: some View {
@@ -376,7 +380,39 @@ struct TagEditorSheet: View {
 	/// The value a field shows: a legacy ALBUM_FORMAT_OVERRIDE still counts for the format (ADR 0097).
 	static func shown(_ t: Tags, _ k: String) -> String { k == "ALBUM_FORMAT" ? t.first("ALBUM_FORMAT", "ALBUM_FORMAT_OVERRIDE") : t.first(k) }
 
+	/// The sort name from the light lookup (ADR 0117); fills an empty field, written on Save.
+	func lookUpSort() async {
+		guard !album.mbid.isEmpty else { return }
+		mbState = "loading"
+		do {
+			let s = try await MusicBrainz.sortName(album.mbid)
+			mbState = ""
+			guard !s.isEmpty else { return }
+			mbSort = s
+			if (fields["ALBUMARTISTSORT"] ?? "").trimmingCharacters(in: .whitespaces).isEmpty { fields["ALBUMARTISTSORT"] = s }
+		} catch is CancellationError { } catch { mbState = "failed" }
+	}
+
 	// MARK: Album tab
+
+	func warn(_ s: String, link: String? = nil, action: @escaping () -> Void = {}) -> some View {
+		HStack(spacing: 4) {
+			Text(s)
+			if let link { Button(link, action: action).buttonStyle(.plain).underline() }
+		}.font(.system(size: 11, weight: .medium)).foregroundStyle(Color.amber(600))
+	}
+
+	/// The line under Sort Album Artist (dialogs.tsx; ADR 0112, 0117, 0118).
+	@ViewBuilder var sortNote: some View {
+		let v = (fields["ALBUMARTISTSORT"] ?? "").trimmingCharacters(in: .whitespaces)
+		let use = { fields["ALBUMARTISTSORT"] = mbSort }
+		if v.isEmpty && mbState == "loading" { small("Looking up the sort name on MusicBrainz…") }
+		else if v.isEmpty && mbState == "failed" { HStack(spacing: 0) { warn("MusicBrainz did not answer.", link: "Try again") { mbTry += 1 }; warn(" or type one.") } }
+		else if v.isEmpty && !mbSort.isEmpty { warn("No sort name. MusicBrainz: \(mbSort).", link: "Use it", action: use) }
+		else if v.isEmpty { warn("No sort name. Choose a MusicBrainz release to fill it, or type one.") }
+		else if !mbSort.isEmpty && v != mbSort { warn("MusicBrainz: \(mbSort).", link: "Use it", action: use) }
+		else if !mbSort.isEmpty && t0.first("ALBUMARTISTSORT").isEmpty { small("Filled from MusicBrainz; saved with Save.") }
+	}
 
 	func small(_ s: String) -> some View { Text(s).font(.system(size: 11)).foregroundStyle(Color.slate(500)) }
 	func input(_ k: String) -> some View {
@@ -394,6 +430,10 @@ struct TagEditorSheet: View {
 				GridRow {
 					Field(label: "Album Artist Override") { input("ALBUM_ARTIST_OVERRIDE"); if hasID && !t0.first("ALBUMARTIST").isEmpty { small("ALBUM ARTIST: \(t0.first("ALBUMARTIST"))") } }
 					Field(label: "Album Title Override") { input("ALBUM_TITLE_OVERRIDE"); if hasID && !discogsTitle.isEmpty { small("ALBUM TITLE: \(discogsTitle)") } }
+				}
+				GridRow {
+					Field(label: "Sort Album Artist") { input("ALBUMARTISTSORT"); sortNote }
+					Color.clear.frame(height: 0)
 				}
 				GridRow {
 					Field(label: "Album Format", help: "For example CD, SACD, Vinyl. Filled from Discogs when a release is assigned; type over it to change it. Empty means CD.") { input("ALBUM_FORMAT") }
