@@ -238,7 +238,13 @@ final class AppState: ObservableObject {
 			var cur = album
 			let files = cur.tracks.map(\.url)
 			do { let lg: Log = { [weak self] l in Task { @MainActor in self?.appendLog(l) } }; try await Task.detached { try Pipeline.stripID3v1(files, log: lg) }.value } catch { appendLog("error: \(error.localizedDescription)") }
-			for s in want {
+			// ADR 0121: VERSION holds the album DR and only the Tags step writes it, so a run of Dynamic range
+			// alone that changed ALBUM_DR is followed by the Tags step and the rename, as every Tags run ends.
+			let drOnly = want == [.dr]
+			let drBefore = drOnly ? album.albumDR : ""
+			var queue = want
+			while let s = queue.first {
+				queue.removeFirst()
 				if Task.isCancelled { break }
 				runningStep = s
 				appendLog("== \(s.label)")
@@ -254,6 +260,13 @@ final class AppState: ObservableObject {
 					}
 				} catch is CancellationError { appendLog("stopped"); stopped = true; break
 				} catch { appendLog("error: \(error.localizedDescription)"); failed = true }
+				if s == .dr, drOnly, !failed, !stopped, !Task.isCancelled {
+					refresh(cur); cur = selected ?? cur
+					if cur.albumDR != drBefore {
+						appendLog("-- ALBUM_DR changed: refreshing the Discogs tags (VERSION)")
+						queue = [.tags, .filenames]
+					}
+				}
 			}
 			if Task.isCancelled { stopped = true }
 			appendLog(failed ? "finished with errors" : stopped ? "stopped" : "finished")
@@ -318,7 +331,8 @@ final class AppState: ObservableObject {
 
 	// MARK: assignments (ADR 0053, 0078)
 
-	/// Clearing an override restores the Discogs value (ADR 0014): format, catalogue number, album and artist come back from the release.
+	/// Clearing an override restores the Discogs value (ADR 0014): format, album and artist come back from the
+	/// release; the catalogue number always does (ADR 0119).
 	func restoreFromDiscogs(_ album: Album) {
 		guard let id = Int(album.discogsID) else { return }
 		Task {
@@ -331,7 +345,8 @@ final class AppState: ObservableObject {
 				guard let a = albums.first(where: { $0.id == album.id }) else { return }
 				try await Task.detached { try Pipeline.update(a.tracks.map(\.url)) { _, t in
 					if t.first("ALBUM_FORMAT_OVERRIDE").isEmpty, let fmt { t["ALBUM_FORMAT"] = [fmt] }
-					if t.first("CATALOGNUMBER_OVERRIDE").isEmpty { t["CATALOGNUMBER"] = [cat.isEmpty ? "none" : cat] }
+					t["CATALOGNUMBER"] = [cat.isEmpty ? "none" : cat]   // the release leads, no override (ADR 0119)
+					t["CATALOGNUMBER_OVERRIDE"] = nil
 				} }.value
 				refresh(a)
 				if let b = albums.first(where: { $0.id == album.id }) { try await Assign.fixTags(album: b, log: { _ in }); refresh(b); rebuildLibraryArt(b) }
@@ -404,15 +419,15 @@ final class AppState: ObservableObject {
 
 	// MARK: tags
 
-	nonisolated static let overrideTargets = ["ALBUM_ARTIST_OVERRIDE": "ALBUMARTIST", "ALBUM_TITLE_OVERRIDE": "ALBUM", "CATALOGNUMBER_OVERRIDE": "CATALOGNUMBER"]
+	nonisolated static let overrideTargets = ["ALBUM_ARTIST_OVERRIDE": "ALBUMARTIST", "ALBUM_TITLE_OVERRIDE": "ALBUM"]   // the catalogue number has no override (ADR 0119)
 
 	/// The tag editor's and the album dialog's save (app.py write_album_fields + the track edits): changed album
-	/// fields, edited tracks; clearing an override restores the Discogs value; a format, catalogue or edition change
+	/// fields, edited tracks; clearing an override restores the Discogs value; a format or edition change
 	/// rewrites VERSION. The step circles spin meanwhile (Tags & cover + Filenames, or Filenames).
 	func writeAlbumFields(_ album: Album, fields f: [String: String], tracks rows: [String: TrackRow], done: String) {
 		let t0 = album.tracks.first?.tags ?? [:]
 		let cleared = f.filter { k, v in !["ALBUM_EDITION", "ALBUM_FORMAT"].contains(k) && v.trimmingCharacters(in: .whitespaces).isEmpty && !t0.first(k).isEmpty }.map(\.key)
-		let touchedVersion = ["ALBUM_FORMAT", "CATALOGNUMBER_OVERRIDE", "ALBUM_EDITION"].contains { f[$0] != nil }
+		let touchedVersion = ["ALBUM_FORMAT", "ALBUM_EDITION"].contains { f[$0] != nil }
 		let dr = album.albumDR
 		AppLog.app("tags saved: \(album.name): \(f.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.isEmpty ? "(removed)" : "'\($0.value)'")" }.joined(separator: ", ").isEmpty ? "no album fields" : f.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.isEmpty ? "(removed)" : "'\($0.value)'")" }.joined(separator: ", ")); \(rows.count) track(s) edited")
 		for r in rows.values { AppLog.app("track edited: \(r.file): title='\(r.title)' disc=\(r.disc) track=\(r.track) artist='\(r.artist)'", .debug) }
@@ -424,7 +439,6 @@ final class AppState: ObservableObject {
 				if v.isEmpty { t[k] = nil; continue }
 				t[k] = [v]
 				if let target = Self.overrideTargets[k] { t[target] = [v] }
-				if k == "CATALOGNUMBER_OVERRIDE" { for alt in ["CATALOG NUMBER", "CATALOG_NUMBER", "CATALOGNO"] { t[alt] = nil } }
 			}
 			if let r = rows[url.path] {
 				t["TITLE"] = [r.title.trimmingCharacters(in: .whitespaces)]; t["DISCNUMBER"] = [r.disc.trimmingCharacters(in: .whitespaces)]; t["TRACKNUMBER"] = [r.track.trimmingCharacters(in: .whitespaces)]

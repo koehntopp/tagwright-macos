@@ -100,13 +100,26 @@ def lyrics_fetch(c):
 		f.save()
 		answers = list(c['answers'])
 		calls: list = []
+		search_calls: list = []
 
 		def lookup(params):
 			calls.append(params)
 			return answers.pop(0) if answers else {}
 
-		r = lyrics.fetch_one(p, lookup)
-		return {'lyrics': r.lyrics, 'kind': r.kind, 'action': r.action, 'calls': len(calls)}
+		search = None
+		if 'search' in c:   # ADR 0120: the case also gets the search, which answers with c['search'] (null = no answer)
+			def search(params):
+				search_calls.append(params)
+				return c['search']
+
+		r = lyrics.fetch_one(p, lookup, search)
+		return {'lyrics': r.lyrics, 'kind': r.kind, 'action': r.action, 'calls': len(calls), 'search_calls': search_calls}
+
+
+def version_dr_ok(c):
+	"""ADR 0121: is the DR<xx> in VERSION the ALBUM_DR of the same file?"""
+	ns = from_app('version_dr_ok', 'VERSION_DR_RE')
+	return ns['version_dr_ok'](upper(c))
 
 
 FNS = {
@@ -121,6 +134,7 @@ FNS = {
 	'lyric_kind': lyric_kind,
 	'template_target': template_target,
 	'lyrics_fetch': lyrics_fetch,
+	'version_dr_ok': version_dr_ok,
 }
 
 req = json.load(sys.stdin)

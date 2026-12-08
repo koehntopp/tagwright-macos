@@ -96,35 +96,77 @@ final class WebParityTests: XCTestCase {
 		let found: [String: Any] = ["syncedLyrics": lrc, "plainLyrics": "i don't want you\nto misunderstand me", "duration": 200, "instrumental": false]
 		let base: Tags = ["ALBUMARTIST": ["Chicago"], "TITLE": ["Stay The Night"], "ALBUM": ["Chicago 17"]]
 		func with(_ k: String, _ v: [String]?) -> Tags { var x = base; x[k] = v; return x }
-		let cases: [(Tags, [Any])] = [
-			(base, [found]),
-			(base, [["plainLyrics": "plain only", "duration": 200]]),
-			(base, [[String: Any](), [String: Any](), [String: Any](), [String: Any]()]),
-			(base, [NSNull()]),
-			(base, [["instrumental": true, "duration": 200]]),
-			(with("TITLE", ["Stay The Night (Remastered)"]), [[String: Any](), [String: Any](), found]),
-			(with("ALBUMARTIST", ["Various Artists"]).merging(["ARTIST": ["Chicago"]]) { $1 }, [[String: Any](), [String: Any](), found]),
-			(with("LYRICS", ["[00:01.00] already synced"]), []),
-			(with("LYRICS", ["plain text already"]), [found]),
-			(with("LYRICS_LANGUAGE", ["zxx"]), []),
-			(with("ALBUMARTIST", nil), [found]),
+		// The third element is the ADR 0120 search answer: a list of records, NSNull for "no answer", nil for no
+		// search at all. The file is 200 s long, so a record within 3 s of that is the same recording.
+		let cases: [(Tags, [Any], Any?)] = [
+			(base, [found], nil),
+			(base, [["plainLyrics": "plain only", "duration": 200]], nil),
+			(base, [[String: Any](), [String: Any](), [String: Any](), [String: Any]()], nil),
+			(base, [NSNull()], nil),
+			(base, [["instrumental": true, "duration": 200]], nil),
+			(with("TITLE", ["Stay The Night (Remastered)"]), [[String: Any](), [String: Any](), found], nil),
+			(with("ALBUMARTIST", ["Various Artists"]).merging(["ARTIST": ["Chicago"]]) { $1 }, [[String: Any](), [String: Any](), found], nil),
+			(with("LYRICS", ["[00:01.00] already synced"]), [], nil),
+			(with("LYRICS", ["plain text already"]), [found], nil),
+			(with("LYRICS_LANGUAGE", ["zxx"]), [], nil),
+			(with("ALBUMARTIST", nil), [found], nil),
+			// ADR 0120: the exact lookup has no usable synced lyrics, so the search is asked once
+			(base, [["plainLyrics": "words"]], [["albumName": "Other", "duration": 199.0, "syncedLyrics": lrc, "plainLyrics": "x"], ["albumName": "Chicago 17", "duration": 202.0, "syncedLyrics": "[00:09.000]mine"]]),
+			(base, [[String: Any]()], [["albumName": "X", "duration": 200.0, "syncedLyrics": lrc]]),
+			(base, [["plainLyrics": "words"]], [["albumName": "Chicago 17", "duration": 400.0, "syncedLyrics": lrc]]),
+			(base, [["plainLyrics": "words"]], NSNull()),
+			(base, [["instrumental": true, "duration": 200, "syncedLyrics": lrc]], [["albumName": "Chicago 17", "duration": 200.0, "syncedLyrics": lrc]]),
 		]
-		let w = try web("lyrics_fetch", cases.map { ["tags": $0.0, "length": 200.0, "answers": $0.1] as [String: Any] })
-		for ((tags, answers), want) in zip(cases, w) {
-			let want = want as? [String: Any] ?? [:]
-			var left = answers, calls = 0
-			let r = await Lrc.decide(tags: tags, length: 200, log: { _ in }) { _ in
-				calls += 1
-				guard !left.isEmpty else { return .notFound }
-				let a = left.removeFirst()
-				if a is NSNull { return .failed }
-				let d = a as? [String: Any] ?? [:]
-				return d.isEmpty ? .notFound : .found(d)
+		let w = try web(
+			"lyrics_fetch",
+			cases.map { c -> [String: Any] in
+				var d: [String: Any] = ["tags": c.0, "length": 200.0, "answers": c.1]
+				if let s = c.2 { d["search"] = s }
+				return d
 			}
+		)
+		for ((tags, answers, searchAnswer), want) in zip(cases, w) {
+			let want = want as? [String: Any] ?? [:]
+			var left = answers, calls = 0, asked = 0
+			let search: (([String: String]) async -> Lrc.Search)? = searchAnswer == nil ? nil : { _ in
+				asked += 1
+				guard let s = searchAnswer, !(s is NSNull) else { return .failed }
+				return .found((s as? [[String: Any]]) ?? [])
+			}
+			let r = await Lrc.decide(
+				tags: tags,
+				length: 200,
+				log: { _ in },
+				lookup: { _ in
+					calls += 1
+					guard !left.isEmpty else { return .notFound }
+					let a = left.removeFirst()
+					if a is NSNull { return .failed }
+					let d = a as? [String: Any] ?? [:]
+					return d.isEmpty ? .notFound : .found(d)
+				},
+				search: search
+			)
 			XCTAssertEqual(r.action, want["action"] as? String, "action \(tags)")
 			XCTAssertEqual(r.kind, want["kind"] as? String, "kind \(tags)")
 			XCTAssertEqual(r.lyrics, want["lyrics"] as? String, "lyrics \(tags)")
 			XCTAssertEqual(calls, want["calls"] as? Int, "lookups \(tags)")
+			XCTAssertEqual(asked, (want["search_calls"] as? [Any])?.count ?? 0, "searches \(tags)")
+		}
+	}
+
+	/// ADR 0121: VERSION carries the album DR; it is current when its DR<xx> equals ALBUM_DR.
+	func testVersionDr() throws {
+		func tags(_ version: String?, _ dr: String?) -> Tags {
+			var t: Tags = [:]
+			if let version { t["VERSION"] = [version] }
+			if let dr { t["ALBUM_DR"] = [dr] }
+			return t
+		}
+		let cases = [tags("2010 DR13 CD", "13"), tags("2010 DR10 CD", "13"), tags("2010 CD (TST-001)", "13"), tags("2010 DR13 CD", nil),
+			tags("2010 CD (TST-001)", nil), tags(nil, "13"), tags("DR12 CD", nil), tags("Hits 1984 DR13 CD", "13"), tags("2010 DR120 CD", "120")]
+		for (c, w) in zip(cases, try web("version_dr_ok", cases)) {
+			XCTAssertEqual(Album.versionDrOk(c), w as? Bool, "version_dr_ok \(c)")
 		}
 	}
 

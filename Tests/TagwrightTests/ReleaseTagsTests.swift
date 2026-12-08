@@ -13,7 +13,8 @@ final class ReassignTests: XCTestCase {
 		let f = dir.appendingPathComponent("01.flac"); try d.write(to: f)
 		var flac = try FlacFile(url: f)
 		flac.comments = [("TITLE", "Turn To Stone"), ("ARTIST", "Someone"), ("DISCOGS_RELEASE_ID", "9886890"), ("GENRE", "Old Genre"), ("LABEL", "Old Label"),
-			("DISCOGS_MASTER_ID", "m25569"), ("DISCOGS_RECORDED_AT", "Old Studio"), ("DISCOGS_VIDEO_URL", "old: x")]
+			("DISCOGS_MASTER_ID", "m25569"), ("DISCOGS_RECORDED_AT", "Old Studio"), ("DISCOGS_VIDEO_URL", "old: x"),
+			("CATALOGNUMBER", "WRONG"), ("CATALOG NUMBER", "WRONG"), ("CATALOGNUMBER_OVERRIDE", "DCC 24 KT Gold Disc")]   // ADR 0119
 		flac.pictures = [Picture(type: 3, mime: "image/png", data: Data([0x89, 0x50]))]   // has a cover: no image download
 		try flac.save()
 
@@ -33,5 +34,9 @@ final class ReassignTests: XCTestCase {
 		XCTAssertEqual(t.first("DISCOGS_RELEASE_ORDINAL_POSITION"), "0")
 		XCTAssertEqual(t.first("TRACK_NUMBER_TEXT"), track.position)
 		XCTAssertEqual(t.first("ARTIST"), "Someone", "titles off: the artist is only filled when empty")
+		// ADR 0119: the release leads the catalogue number on every assignment, and a legacy override goes
+		XCTAssertEqual(t.first("CATALOGNUMBER"), "88697053232")
+		XCTAssertNil(t["CATALOGNUMBER_OVERRIDE"])
+		XCTAssertNil(t["CATALOG NUMBER"])
 	}
 }

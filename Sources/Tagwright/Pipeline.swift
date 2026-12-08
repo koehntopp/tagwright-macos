@@ -329,7 +329,13 @@ enum Pipeline {
 			for t in tracks {
 				try Task.checkCancellation()
 				let tags = (try? AudioFile(url: t.url).tags) ?? t.tags
-				let r = await Lrc.decide(tags: tags, length: t.info.duration, log: log, lookup: { await Lrc.get(pacer, $0) })
+				let r = await Lrc.decide(
+					tags: tags,
+					length: t.info.duration,
+					log: log,
+					lookup: { await Lrc.get(pacer, $0) },
+					search: { await Lrc.search(pacer, $0) }   // ADR 0120: the same pacer, asked once when the lookup has no synced lyrics
+				)
 				switch r.action {
 				case "new", "fixed", "fix":
 					try update([t.url]) { _, tags in tags["LYRICS"] = [r.lyrics]; tags["UNSYNCEDLYRICS"] = nil }

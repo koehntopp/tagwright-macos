@@ -190,10 +190,9 @@ enum Assign {
 				t["DISCOGS_RELEASE_ID"] = ["\(id)"]
 				if t.first("ALBUM_ARTIST_OVERRIDE").isEmpty, !artists.isEmpty { t["ALBUMARTIST"] = [artists] }
 				if t.first("ALBUM_FORMAT_OVERRIDE").isEmpty, let f = fmts.first { t["ALBUM_FORMAT"] = [f] }
-				if t.first("CATALOGNUMBER_OVERRIDE").isEmpty {
-					for k in catalogSpellings { t[k] = nil }
-					t["CATALOGNUMBER"] = [realCat]
-				}
+				for k in catalogSpellings { t[k] = nil }   // the release leads the number on every assignment (ADR 0119)
+				t["CATALOGNUMBER"] = [realCat]
+				t["CATALOGNUMBER_OVERRIDE"] = nil   // legacy, removed with the next assignment
 				// ADR 0080 / app.py tracks_apply: the release leads its player tags (replaced, so a re-assignment
 				// leaves nothing of the previous release); nothing is written where the release has no value
 				for (k, v) in player { t[k] = v }

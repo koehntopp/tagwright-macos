@@ -149,6 +149,36 @@ enum Lrc {
 	// MARK: decision (lyrics.fetch_one)
 
 	enum Lookup { case found([String: Any]), notFound, failed }
+	/// ADR 0120: the records of a search, [] when lrclib has none, `.failed` when it kept failing.
+	enum Search { case found([[String: Any]]), failed }
+
+	/// ADR 0120: a search record this close to the file's length is the same recording.
+	static let searchTolerance = 3.0
+
+	/// The usable synced lyrics of an lrclib record (centiseconds cut), "" when it has none or they are invalid.
+	static func syncedLrc(_ body: [String: Any]) -> String {
+		let s = (body["syncedLyrics"] as? String) ?? ""
+		guard !s.isEmpty else { return "" }
+		let lrc = longStamp.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "[$1]")
+		return isInvalid(lrc) ? "" : lrc
+	}
+
+	/// The record of a search to take synced lyrics from (ADR 0120): synced, not instrumental, within
+	/// `searchTolerance` of the file's length; the same album first, then the closest length, then the first.
+	static func pickSynced(_ records: [[String: Any]], length: Double, album: String) -> [String: Any]? {
+		func offAlbum(_ r: [String: Any]) -> Bool { ((r["albumName"] as? String) ?? "").lowercased() != album.lowercased() }
+		func off(_ r: [String: Any]) -> Double { abs((((r["duration"] as? Double) ?? 0) - length)) }
+		let fits = records.enumerated().filter { !syncedLrc($0.element).isEmpty && (($0.element["instrumental"] as? Bool) != true) && off($0.element) <= searchTolerance }
+		return fits
+			.sorted { a, b in   // sorted is stable; the position breaks a tie as Python's min does
+				let (ka, kb) = (offAlbum(a.element), offAlbum(b.element))
+				if ka != kb { return kb && !ka }
+				let da = off(a.element), db = off(b.element)
+				return da != db ? da < db : a.offset < b.offset
+			}
+			.first?.element
+	}
+
 	struct Result { var lyrics = "", kind = "none", action = "skip" }   // action: new fix skip error failed
 
 	static func stripTrailingBracket(_ t: String) -> String {
@@ -166,7 +196,13 @@ enum Lrc {
 		} }
 	}
 
-	static func decide(tags: Tags, length: Double, log: Log, lookup: ([String: String]) async -> Lookup) async -> Result {
+	static func decide(
+		tags: Tags,
+		length: Double,
+		log: Log,
+		lookup: ([String: String]) async -> Lookup,
+		search: (([String: String]) async -> Search)? = nil,
+	) async -> Result {
 		let artist = tags.first("ALBUMARTIST", "ARTIST"), title = tags.first("TITLE"), album = tags.first("ALBUM")
 		let existing = tags.first("LYRICS").trimmingCharacters(in: .whitespacesAndNewlines)
 		if artist.isEmpty || title.isEmpty { return Result(lyrics: "", kind: "none", action: "error") }
@@ -195,13 +231,25 @@ enum Lrc {
 			let m = marker()
 			return Result(lyrics: existing == m ? existing : m, kind: "instrumental", action: existing == m ? "skip" : "new")
 		}
+		var lrc0 = ""
 		if let s = data["syncedLyrics"] as? String, !s.isEmpty {
-			let lrc0 = longStamp.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "[$1]")
-			if isInvalid(lrc0) { log("invalid LRC timestamps from lrclib, skipped: \(title)") }
-			else {
-				let lrc = capitalizeLrc(normalizeLrc(applyHeaders(lrc0, artist: artist, title: title, album: album, length: length)))
-				return Result(lyrics: lrc, kind: "lrc", action: lrc == existing ? "skip" : "new")
+			lrc0 = syncedLrc(data)
+			if lrc0.isEmpty { log("invalid LRC timestamps from lrclib, skipped: \(title)") }
+		}
+		if lrc0.isEmpty, let search, (data["instrumental"] as? Bool) != true {
+			// ADR 0120: the exact lookup answers with one record, often a plain-text one although other records of
+			// the same recording are synced. Ask the search once for this artist and title; no answer keeps what
+			// the lookup found, and the next run asks again.
+			var records: [[String: Any]] = []
+			if case .found(let r) = await search(["artist_name": artist, "track_name": title]) { records = r }
+			if let best = pickSynced(records, length: length, album: album) {
+				log("Synced lyrics found by search (album \(best["albumName"] as? String ?? "")): \(artist) - \(title)")
+				lrc0 = syncedLrc(best)
 			}
+		}
+		if !lrc0.isEmpty {
+			let lrc = capitalizeLrc(normalizeLrc(applyHeaders(lrc0, artist: artist, title: title, album: album, length: length)))
+			return Result(lyrics: lrc, kind: "lrc", action: lrc == existing ? "skip" : "new")
 		}
 		if let p = data["plainLyrics"] as? String, !p.isEmpty, existing.isEmpty {
 			return Result(lyrics: capitalizeTxt(normalizeText(p)), kind: "txt", action: "new")
@@ -244,8 +292,29 @@ enum Lrc {
 	/// lrclib.py get(): one lookup through the shared pacer, up to 4 attempts. `.failed` when lrclib kept failing
 	/// or the circuit is open (the retry rounds take those tracks again).
 	static func get(_ pacer: LrcPacer, _ params: [String: String]) async -> Lookup {
+		switch await call(pacer, params, base: "https://lrclib.net/api/get") {
+		case .body(let v): return (v as? [String: Any]).map { .found($0) } ?? .failed
+		case .missing: return .notFound
+		case .failed: return .failed
+		}
+	}
+
+	/// lrclib.py search(): one search through the same pacer and loop as `get`; [] when there are no records.
+	static func search(_ pacer: LrcPacer, _ params: [String: String]) async -> Search {
+		switch await call(pacer, params, base: "https://lrclib.net/api/search") {
+		case .body(let v): return .found((v as? [[String: Any]]) ?? [])
+		case .missing: return .found([])
+		case .failed: return .failed
+		}
+	}
+
+	private enum Reply { case body(Any), missing, failed }
+
+	/// One lrclib request through the shared pacer, up to 4 attempts: the JSON body (a dict for /api/get, a list
+	/// for /api/search), `.missing` for 404, `.failed` when lrclib kept failing or the circuit is open.
+	private static func call(_ pacer: LrcPacer, _ params: [String: String], base: String) async -> Reply {
 		if await pacer.isDown { return .failed }
-		var c = URLComponents(string: "https://lrclib.net/api/get")!
+		var c = URLComponents(string: base)!
 		c.queryItems = params.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
 		let req = request(c.url!, timeout: 10)
 		for attempt in 0..<4 {
@@ -259,8 +328,9 @@ enum Lrc {
 				switch code {
 				case 200:
 					await pacer.success()
-					return (try? JSONSerialization.jsonObject(with: d) as? [String: Any]).map { .found($0) } ?? .failed
-				case 404: await pacer.success(); return .notFound
+					guard let body = try? JSONSerialization.jsonObject(with: d) else { return .failed }
+					return .body(body)
+				case 404: await pacer.success(); return .missing
 				case 401: await pacer.rejectCredentials(); return .failed
 				default:
 					limited = code == 429

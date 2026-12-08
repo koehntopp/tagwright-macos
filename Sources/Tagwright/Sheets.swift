@@ -331,7 +331,7 @@ struct TagEditorSheet: View {
 
 	init(album: Album, startTab: Int = 0) { self.album = album; self.startTab = startTab; _tab = State(initialValue: startTab) }
 
-	static let overrideKeys = ["ALBUM_ARTIST_OVERRIDE", "ALBUM_TITLE_OVERRIDE", "ALBUMARTISTSORT", "ALBUM_FORMAT", "ALBUM_EDITION", "CATALOGNUMBER_OVERRIDE"]   // ALBUM_FORMAT is a plain field (ADR 0097); ALBUMARTISTSORT (ADR 0112)
+	static let overrideKeys = ["ALBUM_ARTIST_OVERRIDE", "ALBUM_TITLE_OVERRIDE", "ALBUMARTISTSORT", "ALBUM_FORMAT", "ALBUM_EDITION"]   // ALBUM_FORMAT is a plain field (ADR 0097); ALBUMARTISTSORT (ADR 0112); the catalogue number has no override (ADR 0119)
 
 	@State private var tab: Int
 	@State private var fields: [String: String] = [:]
@@ -442,7 +442,7 @@ struct TagEditorSheet: View {
 			}
 			Grid(alignment: .topLeading, horizontalSpacing: 24) {
 				GridRow {
-					Field(label: "Catalog # Override", help: "Part of the version string. Saved as CATALOGNUMBER_OVERRIDE and kept when a Discogs release is assigned. Empty restores the Discogs number.") { input("CATALOGNUMBER_OVERRIDE"); if !album.catalog.isEmpty { small("CATALOGNUMBER: \(album.catalog)") } }
+					Field(label: "Catalog #", help: "From Discogs, read-only.") { readOnlyInput(album.catalog) }   // no override any more (ADR 0119)
 					Field(label: "Year Release", help: "From Discogs, read-only.") { readOnlyInput(t0.first("ALBUM_RELEASE_YEAR")) }
 					Field(label: "Year Master Release", help: "From Discogs, read-only.") { readOnlyInput(t0.first("ALBUM_MASTER_YEAR")) }
 				}
@@ -476,7 +476,9 @@ struct TagEditorSheet: View {
 	static func mbKeys(_ t: Tags) -> [String] {
 		t.keys.filter { $0.hasPrefix("MUSICBRAINZ") && !["MUSICBRAINZ_ALBUMID", "MUSICBRAINZ ALBUM ID"].contains($0) }.sorted() + ["BARCODE", "ASIN"].filter { t[$0] != nil }
 	}
-	static let notOther: Set<String> = ["TITLE", "ARTIST", "TRACKNUMBER", "DISCNUMBER", "LYRICS", "UNSYNCEDLYRICS", "SET SUBTITLE", "DISCSUBTITLE", "ALBUM_EDITION", "ALBUM_FORMAT_OVERRIDE", "CATALOGNUMBER_OVERRIDE", "DISCOGS_RELEASE_ID", "MUSICBRAINZ_ALBUMID", "MUSICBRAINZ ALBUM ID"]
+	// A legacy CATALOGNUMBER_OVERRIDE is not hidden any more: it is no longer an album field (ADR 0119), so it
+	// shows here as app.py other_tags does.
+	static let notOther: Set<String> = ["TITLE", "ARTIST", "TRACKNUMBER", "DISCNUMBER", "LYRICS", "UNSYNCEDLYRICS", "SET SUBTITLE", "DISCSUBTITLE", "ALBUM_EDITION", "ALBUM_FORMAT_OVERRIDE", "DISCOGS_RELEASE_ID", "MUSICBRAINZ_ALBUMID", "MUSICBRAINZ ALBUM ID"]
 
 	func note(_ s: String) -> some View { Text(s).font(.system(size: 13)).foregroundStyle(Color.slate(600)).padding(.bottom, 12).fixedSize(horizontal: false, vertical: true) }
 	func keyCell(_ k: String) -> some View { Text(k).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.slate(700)).frame(width: 288, alignment: .topLeading) }

@@ -38,8 +38,14 @@ final class LrcTests: XCTestCase {
 		XCTAssertEqual(p[4]["artist_name"], "X")
 	}
 
-	func decide(_ tags: Tags, _ body: [String: Any]?, failed: Bool = false) async -> Lrc.Result {
-		await Lrc.decide(tags: tags, length: 100, log: { _ in }) { _ in failed ? .failed : body.map { .found($0) } ?? .notFound }
+	func decide(_ tags: Tags, _ body: [String: Any]?, failed: Bool = false, search: (([String: String]) async -> Lrc.Search)? = nil) async -> Lrc.Result {
+		await Lrc.decide(
+			tags: tags,
+			length: 100,
+			log: { _ in },
+			lookup: { _ in failed ? .failed : body.map { .found($0) } ?? .notFound },
+			search: search
+		)
 	}
 	let base: Tags = ["ALBUMARTIST": ["A"], "TITLE": ["T"], "ALBUM": ["B"]]
 

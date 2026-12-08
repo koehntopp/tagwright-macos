@@ -195,7 +195,24 @@ struct Album: Identifiable {
 		Self.requiredTags.allSatisfy { !t.tags.first($0).isEmpty }
 			&& !t.tags.first("CATALOGNUMBER", "CATALOG NUMBER", "CATALOGNUM", "LABELNO").isEmpty
 			&& !t.tags.first("DATE", "YEAR").isEmpty && !t.tags.first("VERSION").isEmpty
+			&& Self.versionDrOk(t.tags)
 	}
+
+	/// app.py version_dr_ok (ADR 0121): VERSION carries the album DR (`2010 DR13 CD`); it is current when its
+	/// DR<xx> equals ALBUM_DR, and when neither has a DR. A track without VERSION is not judged here (the
+	/// required-tags rule reports it), so a DR run that changed ALBUM_DR reopens Tags & cover until it runs again.
+	static func versionDrOk(_ t: Tags) -> Bool {
+		let version = t.first("VERSION")
+		guard !version.isEmpty else { return true }
+		let albumDr = t.first("ALBUM_DR")
+		var shownDr: Int?   // the DR<xx> VERSION shows, nil when it shows none
+		if let m = Self.versionDrRe.firstMatch(in: version, range: NSRange(version.startIndex..., in: version)), let r = Range(m.range(at: 1), in: version) { shownDr = Int(version[r]) }
+		var expected: Int?   // ALBUM_DR is a number or nothing; the ternary would infer Int?? here
+		if !albumDr.isEmpty, albumDr.rangeOfCharacter(from: CharacterSet.decimalDigits.inverted) == nil { expected = Int(albumDr) }
+		return shownDr == expected
+	}
+
+	private static let versionDrRe = try! NSRegularExpression(pattern: #"^(?:\d{4} )?DR(\d+)\b"#)
 
 	func state(_ s: StepID) -> StepState {
 		let miss = missingTracks(s).count
